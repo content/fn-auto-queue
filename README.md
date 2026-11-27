@@ -16,8 +16,25 @@ Python script that watches the Fortnite game window and reacts to what it sees o
   language; otherwise run in an admin PowerShell:
   `Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"`).
 - Python 3.10+.
-- Fortnite in **windowed** mode with a **16:9** resolution (for example 1280x720 or
-  1920x1080). The game window must be visible on screen, not covered by other windows.
+- Fortnite set up as described in [Fortnite settings](#fortnite-settings).
+
+## Fortnite settings
+
+The script finds buttons and text at fixed positions and reads English words with OCR,
+so change these settings in Fortnite before the first run:
+
+| Setting | Where | Value | Why |
+|---------|-------|-------|-----|
+| Window Mode | Settings > Video > Display | **Windowed** | The script captures and clicks inside the game window |
+| Resolution | Settings > Video > Display | Any **16:9** size, for example 1280x720 or 1920x1080 | Positions are defined for 1280x720 and scaled; other aspect ratios shift them (the console warns) |
+| Language | Settings > Game > Region & Language | **English** | Detection looks for English words such as `READY`, `SHOP`, `RETURN TO LOBBY` |
+| HUD Scale | Settings > Game UI > HUD | **100%** (default) | The squad list and health bar are expected at their default size and place |
+| HUD elements | Settings > Game UI > HUD | Squad list (teammates) and own health bar **on** | The squad list is used to watch the target; the health bar tells the script it is in a match |
+| HUD layout | HUD Layout Tool | Default layout | Moved HUD elements are not found |
+
+Also keep the game window visible on screen, not minimized and not covered by other
+windows. With `move_window_to_origin` on, the script moves the window to the top-left
+corner of the screen.
 
 ## Setup
 
