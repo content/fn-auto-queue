@@ -3,7 +3,7 @@
 Two independent checks must both say "target is gone" before a check counts as
 missing:
 
-1. OCR: the target name is not read in the squad list (3 OCR variants merged).
+1. OCR: the target name is not read in the squad list (up to 4 OCR variants merged).
 2. Pixel template: the target name image, saved the last time OCR read it,
    is not found at its row (or at a row shifted by whole row steps, because
    the list moves when someone above leaves).

@@ -100,7 +100,8 @@ Leave logic. Every error is designed to keep the bot in the match, not to make i
 1. The tracker is armed only after OCR has read the target name in this match.
 2. When the target is read, a pixel template of the name is saved.
 3. A check counts as "missing" only when **both** checks fail:
-   - OCR (3 preprocessing variants merged) does not read the target, and
+   - OCR (up to 4 preprocessing variants merged, the last one inverted with high
+     contrast) does not read the target, and
    - the saved name template is not found at its row, or at a row shifted by whole
      row steps (the list moves when someone above leaves).
 4. A check counts only when another squad member is visible. Names that look like an
@@ -117,13 +118,17 @@ Leave logic. Every error is designed to keep the bot in the match, not to make i
 
 Speed. In a match, while the target is visible, each check is only a screen grab and a
 pixel template match (about 5–15 ms), repeated every 50 ms. OCR runs only when the
-template does not match, plus every 3 seconds to refresh the templates. The leave menu
+template does not match, plus every 3 seconds to refresh the templates. The squad list
+OCR stops after the first variant that reads the target and every known teammate;
+all variants run only when a name is missing. The leave menu
 is polled every 50 ms, so ESC → hamburger → Return to lobby fires as soon as each step
 is on screen. In tests the leave started about 1.6 s after the target's row
 disappeared. Raise `missing_seconds_to_leave` for more safety, lower it for more speed.
 
-Names are compared in a normalized form (lowercase, no accents, letters and digits only)
-with fuzzy matching, because OCR often mangles accented letters.
+Names are compared in a normalized form (lowercase, no accents, lookalike letters such
+as `ø`, `ł` or Cyrillic `а` mapped to Latin, letters and digits only, and characters OCR
+often swaps folded together: `y/v/u`, `0/o`, `1/l/i`, `5/s`) with fuzzy matching,
+because OCR often mangles accented letters and the Fortnite font.
 
 ## Debug screenshots
 
