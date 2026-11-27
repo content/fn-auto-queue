@@ -105,6 +105,7 @@ class Bot:
         self.state: State | None = None
         self.last_ready_click = 0.0
         self.last_recap_click = 0.0
+        self.last_skip_press = 0.0
         self.next_ocr_refresh = 0.0
         self.warned_size = False
         self.prepared_hwnd = None
@@ -189,6 +190,15 @@ class Bot:
                 self.dbg.save(frame, "click_error_continue", det.debug + [f"click {det.continue_click}"])
                 self.win.click(*det.continue_click)
                 self.last_recap_click = time.time()
+        elif det.state == State.PLACEMENT:
+            if time.time() - self.last_skip_press >= self.cfg["ready_click_cooldown_sec"]:
+                log(f"Placement screen - pressing SPACE x{det.skip_presses}", "action")
+                self.dbg.save(frame, "press_skip_placement", det.debug)
+                for i in range(det.skip_presses):
+                    if i:
+                        sleep_checked(0.6)
+                    self.win.press("space")
+                self.last_skip_press = time.time()
         elif det.state == State.MATCH_RECAP:
             if time.time() - self.last_recap_click >= self.cfg["ready_click_cooldown_sec"]:
                 log("Match recap - clicking Return to lobby", "action")

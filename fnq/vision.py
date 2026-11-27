@@ -25,6 +25,12 @@ SQUAD_LIST = (20, 470, 260, 660)    # bottom-left teammate names in a match
 MENU_PANEL = (830, 0, 1280, 720)    # right side panel opened with ESC
 RECAP_BUTTONS = (840, 220, 1260, 360)  # "RETURN TO LOBBY" / "PLAY AGAIN" after a match
 ERROR_DIALOG = (240, 220, 1040, 560)   # centered "THERE WAS A PROBLEM" dialog + CONTINUE
+PLACEMENT = (300, 0, 980, 220)      # "YOU PLACED #N" banner after the match ends
+# "YOU PLACED" sits around y=135 on the elimination screen and moves up to
+# y=45 on the following XP screen. Below this line = first screen.
+PLACEMENT_XP_MAX_Y = 90
+# The italic banner font is read by Windows OCR as "VOVPUCED #20".
+PLACEMENT_WORDS = ("YOU PLACED", "VOVPUCED")
 
 # Points as (x, y) in reference coordinates.
 READY_PIXEL = (260, 590)            # inside the READY / CANCEL / WATCH button
@@ -55,6 +61,7 @@ class State(Enum):
     LOBBY_MATCHMAKING = "Lobby - matchmaking"
     LOBBY_OTHER = "Lobby"
     INGAME = "In match"
+    PLACEMENT = "Placement screen"
     MATCH_RECAP = "Match recap"
     ERROR_DIALOG = "Error dialog"
     UNKNOWN = "Transition"
@@ -72,6 +79,7 @@ class Detection:
     ready_click: tuple[int, int] | None = None   # client coords of READY button
     recap_click: tuple[int, int] | None = None   # client coords of RETURN TO LOBBY
     continue_click: tuple[int, int] | None = None  # client coords of error CONTINUE
+    skip_presses: int = 0                        # SPACE presses to skip placement / XP
     squad_lines: list[OcrLine] = field(default_factory=list)
     debug: list[str] = field(default_factory=list)
 
@@ -144,6 +152,17 @@ class Vision:
         dbg.append(f"loading OCR: {[l.text for l in loading]}")
         if any(find_line(loading, w, threshold=0.8) for w in LOADING_WORDS):
             return Detection(State.LOADING, debug=dbg)
+
+        # "YOU PLACED" screen: one SPACE only jumps to the XP screen, which
+        # needs a second SPACE. On the XP screen itself one press is enough.
+        banner = self.ocr_region(frame, PLACEMENT, scale=2)
+        dbg.append(f"placement OCR: {[l.text for l in banner]}")
+        placed = next((m for m in (find_line(banner, w, threshold=0.75) for w in PLACEMENT_WORDS) if m), None)
+        if placed:
+            ref_y = placed.center[1] / self.scale_y(frame)
+            presses = 2 if ref_y > PLACEMENT_XP_MAX_Y else 1
+            dbg.append(f"placement: {placed.text!r} at ref y={ref_y:.0f} -> {presses} SPACE")
+            return Detection(State.PLACEMENT, skip_presses=presses, debug=dbg)
 
         recap = self.ocr_region(frame, RECAP_BUTTONS)
         dbg.append(f"recap OCR: {[l.text for l in recap]}")
