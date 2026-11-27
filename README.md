@@ -28,6 +28,19 @@ py -3 -m venv .venv
 
 ## Run
 
+Easiest: double-click `run.bat`. It:
+
+- pulls the latest version from GitHub (fast-forward only; skipped when offline, when
+  there are local changes, or with `run.bat --no-update`),
+- finds Python 3.10+ and creates `.venv` if it is missing or broken,
+- installs `requirements.txt` whenever it changed since the last install,
+- starts `auto_queue.py`.
+
+If the folder came from a ZIP download, `run.bat` links it to the GitHub repo on the
+first start (needs Git for Windows). `config.json` is never touched.
+
+Manual start:
+
 ```powershell
 .\.venv\Scripts\python.exe auto_queue.py
 ```
