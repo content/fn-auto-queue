@@ -161,6 +161,15 @@ class Vision:
         if any(find_line(loading, w, threshold=0.8) for w in LOADING_WORDS):
             return Detection(State.LOADING, debug=dbg)
 
+        # The match recap also shows "YOU PLACED #N" at the top, so its
+        # buttons are checked before the placement banner.
+        recap = self.ocr_region(frame, RECAP_BUTTONS)
+        dbg.append(f"recap OCR: {[l.text for l in recap]}")
+        ret = find_line(recap, "RETURN TO LOBBY", threshold=0.8)
+        if ret and find_line(recap, "PLAY AGAIN", threshold=0.75):
+            cx, cy = ret.center
+            return Detection(State.MATCH_RECAP, recap_click=(round(cx), round(cy)), debug=dbg)
+
         # "YOU PLACED" screen: one SPACE only jumps to the XP screen, which
         # needs a second SPACE. On the XP screen itself one press is enough.
         banner = self.ocr_region(frame, PLACEMENT, scale=2)
@@ -171,13 +180,6 @@ class Vision:
             presses = 2 if ref_y > PLACEMENT_XP_MAX_Y else 1
             dbg.append(f"placement: {placed.text!r} at ref y={ref_y:.0f} -> {presses} SPACE")
             return Detection(State.PLACEMENT, skip_presses=presses, debug=dbg)
-
-        recap = self.ocr_region(frame, RECAP_BUTTONS)
-        dbg.append(f"recap OCR: {[l.text for l in recap]}")
-        ret = find_line(recap, "RETURN TO LOBBY", threshold=0.8)
-        if ret and find_line(recap, "PLAY AGAIN", threshold=0.75):
-            cx, cy = ret.center
-            return Detection(State.MATCH_RECAP, recap_click=(round(cx), round(cy)), debug=dbg)
 
         squad = self.read_squad(frame, squad_done)
         hud =self.own_hud_visible(frame)
