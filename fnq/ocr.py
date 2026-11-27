@@ -71,6 +71,9 @@ def similarity(needle: str, haystack: str) -> float:
 class OcrReader:
     def __init__(self) -> None:
         self.engine, self.language = self._create_engine()
+        # One event loop for every read: asyncio.run() creates and closes a
+        # new loop on each call (about 0.5 ms, several reads per check).
+        self._loop = asyncio.new_event_loop()
 
     @staticmethod
     def _create_engine():
@@ -101,7 +104,7 @@ class OcrReader:
         bitmap = SoftwareBitmap.create_copy_from_buffer(
             writer.detach_buffer(), BitmapPixelFormat.RGBA8, work.width, work.height
         )
-        result = asyncio.run(self._recognize(bitmap))
+        result = self._loop.run_until_complete(self._recognize(bitmap))
 
         lines: list[OcrLine] = []
         for line in result.lines:
