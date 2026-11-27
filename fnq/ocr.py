@@ -89,13 +89,20 @@ class OcrReader:
             raise RuntimeError(f"Could not create OCR engine for language {tag!r}")
         return engine, tag
 
-    def read(self, img: Image.Image, scale: int = 1, gray: bool = False) -> list[OcrLine]:
+    def read(self, img: Image.Image, scale: int = 1, gray: bool = False,
+             contrast: bool = False) -> list[OcrLine]:
         """OCR an image. Returned boxes are in the coordinates of `img`
-        (scaling is undone), so callers never deal with the upscale factor."""
+        (scaling is undone), so callers never deal with the upscale factor.
+
+        `contrast`: grayscale, stretch the contrast and invert, so white HUD
+        text over a busy background becomes dark text on a light background.
+        """
         work = img
         if scale != 1:
             work = work.resize((img.width * scale, img.height * scale), Image.LANCZOS)
-        if gray:
+        if contrast:
+            work = ImageOps.invert(ImageOps.autocontrast(ImageOps.grayscale(work), cutoff=2))
+        elif gray:
             work = ImageOps.grayscale(work)
         work = work.convert("RGBA")
 

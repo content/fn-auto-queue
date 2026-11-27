@@ -51,8 +51,10 @@ MENU_DARK_MAX = 60                  # every channel below this = panel backgroun
 NAV_WORDS = ("SHOP", "LOCKER", "QUESTS", "COMPETE", "CAREER", "TREASURE")
 NAV_MIN_WORDS = 2
 LOADING_WORDS = ("CONNECTING", "LOADING")
-# Squad list OCR variants as (upscale, grayscale), cheapest first.
-SQUAD_PASSES = ((2, True), (3, True), (3, False))
+# Squad list OCR variants as (upscale, mode), in this order. The contrast
+# variant (inverted, stretched) runs last: it only matters when the others
+# missed a name.
+SQUAD_PASSES = ((2, "gray"), (3, "gray"), (3, "color"), (3, "contrast"))
 
 
 class State(Enum):
@@ -111,7 +113,8 @@ class Vision:
     def pixel(self, frame: Image.Image, ref_xy):
         return frame.getpixel(self.point(frame, ref_xy))
 
-    def ocr_region(self, frame: Image.Image, ref_box, scale: int = 1, gray: bool = False) -> list[OcrLine]:
+    def ocr_region(self, frame: Image.Image, ref_box, scale: int = 1, gray: bool = False,
+                   contrast: bool = False) -> list[OcrLine]:
         """OCR a region; returned boxes are in client (frame) coordinates.
 
         Small regions are upscaled so the text height stays roughly constant
@@ -120,7 +123,7 @@ class Vision:
         box = self.region(frame, ref_box)
         crop = frame.crop(box)
         eff = max(1, round(scale / self.scale_y(frame)))
-        lines = self.ocr.read(crop, scale=eff, gray=gray)
+        lines = self.ocr.read(crop, scale=eff, gray=gray, contrast=contrast)
         for ln in lines:
             ln.x += box[0]
             ln.y += box[1]
@@ -214,8 +217,9 @@ class Vision:
         read); without it, every variant runs.
         """
         lines: list[OcrLine] = []
-        for scale, gray in SQUAD_PASSES:
-            lines += self.ocr_region(frame, SQUAD_LIST, scale=scale, gray=gray)
+        for scale, mode in SQUAD_PASSES:
+            lines += self.ocr_region(frame, SQUAD_LIST, scale=scale, gray=mode == "gray",
+                                     contrast=mode == "contrast")
             if done is not None and done(lines):
                 break
         return lines
