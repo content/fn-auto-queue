@@ -45,6 +45,9 @@ DEFAULT_CONFIG = {
     # Seconds needed instead when no other teammate is visible as reference
     # (duo, or collapsed squad list) and only the own health bar is used.
     "missing_seconds_hud_only": 4.0,
+    # Target eliminated (red name, reboot timer) but still in the match:
+    # true = leave anyway, false = stay until the target's row disappears.
+    "leave_when_target_dead": True,
     "name_match_threshold": 0.75,
     "ready_click_cooldown_sec": 4.0,
     # Move the game window to the top-left corner of the screen when found.
@@ -89,7 +92,7 @@ def save_config(cfg: dict) -> None:
 def make_tracker(cfg: dict, target: str) -> MatchTracker:
     return MatchTracker(target, cfg["name_match_threshold"],
                         cfg["missing_checks_to_leave"], cfg["missing_seconds_to_leave"],
-                        cfg["missing_seconds_hud_only"])
+                        cfg["missing_seconds_hud_only"], cfg["leave_when_target_dead"])
 
 
 # -- bot ----------------------------------------------------------------------
@@ -229,6 +232,9 @@ class Bot:
             self.dbg.save(frame, "hud_hidden", info, min_interval=10.0)
         elif v.event == "target_elsewhere":
             self.dbg.save(frame, "target_elsewhere", info, min_interval=10.0)
+        elif v.event in ("target_row_present", "target_row_dead"):
+            # Name unreadable, but the target's row (portrait) is still there.
+            self.dbg.save(frame, v.event, info, min_interval=10.0)
         elif v.counted_missing:
             # Log only the first miss; the status bar shows the running count.
             if self.tracker.missing == 1:
@@ -294,6 +300,8 @@ def run(cfg: dict) -> None:
         ("OCR language", bot.ocr.language),
         ("Leave after", f"{cfg['missing_checks_to_leave']} checks and "
                         f"{cfg['missing_seconds_to_leave']:g} s missing"),
+        ("Target eliminated", "leave" if cfg["leave_when_target_dead"]
+                              else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
         ("Stop", "F8 or Ctrl+C"),
     ])

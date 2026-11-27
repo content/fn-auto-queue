@@ -104,6 +104,12 @@ Leave logic. Every error is designed to keep the bot in the match, not to make i
      contrast) does not read the target, and
    - the saved name template is not found at its row, or at a row shifted by whole
      row steps (the list moves when someone above leaves).
+   - the target's row is gone: when OCR reads the name cleanly, a pixel template of
+     the portrait left of the name is saved (position relative to the name, in row
+     heights). If the portrait is still found and no other name is read in that row,
+     the row is still there (name greyed out, covered, or red because the target was
+     eliminated) and the check does not count. An eliminated target (red name, reboot
+     timer) counts as gone only when `leave_when_target_dead` is true.
 4. A check counts only when another squad member is visible. Names that look like an
    OCR misread of the target are never used as such a reference.
 5. With no other squad member visible (duo, or the list collapsed because the teammate
@@ -142,6 +148,8 @@ the game area plus a `.txt` with the OCR text and tracker scores, for:
   case that caused false leaves before; max one per 5 s),
 - `hud_hidden` (max one per 10 s),
 - `target_elsewhere`: target found only by the full-screen OCR (max one per 10 s),
+- `target_row_present` / `target_row_dead`: name not read, but the target's portrait
+  row is still in the squad list (max one per 10 s),
 - `click_recap_return`: Return to lobby clicked on the match recap screen,
 - `click_error_continue`: CONTINUE clicked on an error dialog,
 - the last 15 in-match frames before a leave (`before_leave_histNN`) and every menu step.
@@ -163,6 +171,7 @@ Replay a run offline:
 | `missing_checks_to_leave` | 5 | Consecutive counted misses before leaving |
 | `missing_seconds_to_leave` | 1.5 | Minimum time the target must be missing before leaving |
 | `missing_seconds_hud_only` | 4.0 | Same, when only the own health bar is the reference (duo or collapsed list) |
+| `leave_when_target_dead` | true | Target eliminated (red name, reboot timer) but still in the match: `true` leaves, `false` stays until the target's row disappears (the target left) |
 | `debug_screenshots` | true | Save debug screenshots into `debug/` |
 | `name_match_threshold` | 0.75 | Fuzzy name match score (0–1) |
 | `ready_click_cooldown_sec` | 4.0 | Minimum time between READY clicks |

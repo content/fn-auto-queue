@@ -53,6 +53,18 @@ ELSEWHERE_EXTRA_CHARS = 4  # longer lines (chat, kill feed) are not a name marke
 ELSEWHERE_HOLD_SEC = 1.0   # skip the full-screen OCR this long after a sighting
 MARKER_RADIUS_REF = 48     # marker template search radius at 720p (tag moves with camera)
 MARKER_MIN_SCORE = 0.70    # marker template match
+# Portrait (avatar picture) left of the target's name, in row pitches
+# relative to the start of the name. It stays when the name turns grey or
+# red (knocked / eliminated), so it tells "row still there" from "row gone".
+PORTRAIT_BOX = (-1.0, 0.0, -0.55, 0.7)  # left, top, right, bottom
+PORTRAIT_MIN_STD = 18.0    # flat crops (missed the portrait) are not used
+PORTRAIT_NEAR_SCORE = 0.75
+PORTRAIT_SHIFT_SCORE = 0.85
+NAME_ROW_TOL = 0.25        # another name this close (in pitches) = row taken
+NAME_COLUMN_TOL = 1.0      # ... starting this close to the name column
+# Red name of an eliminated teammate: zone right of the portrait, in pitches.
+DEAD_ZONE = (-0.1, -0.1, 2.5, 0.35)
+DEAD_RED_MIN = 0.04        # share of strongly red pixels in that zone
 
 
 def _gray(img: Image.Image) -> np.ndarray:
@@ -132,6 +144,44 @@ class NameTemplate:
         return shifted >= SHIFT_MIN_SCORE, near, shifted
 
 
+    def find_row(self, gray: np.ndarray, scale: float, near_min: float,
+                 shift_min: float) -> tuple[int | None, float]:
+        """Row offset (pixels) where the template is found, same row first,
+        then rows shifted by whole row steps. (None, best score) if absent."""
+        r = max(2, round(NEAR_RADIUS_REF * scale))
+        near = self.score_at(gray, 0, r)
+        if near >= near_min:
+            return 0, near
+        pitch = round(ROW_PITCH_REF * scale)
+        best, best_dy = -1.0, 0
+        for k in (-1, 1, -2, 2):
+            s = self.score_at(gray, k * pitch, r)
+            if s > best:
+                best, best_dy = s, k * pitch
+        if best >= shift_min:
+            return best_dy, best
+        return None, max(near, best)
+
+
+def _portrait_from_line(gray: np.ndarray, line: OcrLine, target: str,
+                        scale: float) -> NameTemplate | None:
+    """Portrait template from a clean target read: the text is exactly the
+    name (no icon or noise read into the box), so line.x is where the name
+    starts. Returns None when the crop does not look like a portrait."""
+    text = line.text.strip()
+    if line.norm != target or not (text[:1].isalnum() and text[-1:].isalnum()):
+        return None
+    p = ROW_PITCH_REF * scale
+    l, t, r, b = (round(line.x + PORTRAIT_BOX[0] * p), round(line.y + PORTRAIT_BOX[1] * p),
+                  round(line.x + PORTRAIT_BOX[2] * p), round(line.y + PORTRAIT_BOX[3] * p))
+    if l < 0 or t < 0 or b > gray.shape[0] or r <= l or b <= t:
+        return None
+    crop = gray[t:b, l:r]
+    if float(crop.std()) < PORTRAIT_MIN_STD:
+        return None
+    return NameTemplate(crop.copy(), l, t)
+
+
 @dataclass
 class Verdict:
     leave: bool = False
@@ -142,12 +192,14 @@ class Verdict:
 
 class MatchTracker:
     def __init__(self, target: str, threshold: float, min_missing_checks: int,
-                 min_missing_sec: float, hud_only_sec: float) -> None:
+                 min_missing_sec: float, hud_only_sec: float,
+                 leave_when_dead: bool = True) -> None:
         self.target = normalize(target)
         self.threshold = threshold
         self.min_missing_checks = min_missing_checks
         self.min_missing_sec = min_missing_sec
         self.hud_only_sec = hud_only_sec
+        self.leave_when_dead = leave_when_dead
         self.reset()
 
     def reset(self) -> None:
@@ -155,6 +207,7 @@ class MatchTracker:
         self.frame_size: tuple[int, int] | None = None
         self.target_tpl: NameTemplate | None = None
         self.marker_tpl: NameTemplate | None = None  # name tag outside the squad list
+        self.portrait_tpl: NameTemplate | None = None  # avatar left of the target name
         self.others: dict[str, NameTemplate] = {}
         self.missing = 0
         self.first_missing: float | None = None
@@ -189,6 +242,36 @@ class MatchTracker:
             return False
         return all(any(similarity(o, l.norm) >= self.threshold for l in lines)
                    for o in self.others)
+
+    def _target_row(self, frame: Image.Image, gray: np.ndarray, scale: float,
+                    lines: list[OcrLine], info: list[str]) -> str:
+        """"present" / "dead" when the target's portrait is still in the squad
+        list and no other name is read in that row, else ""."""
+        if self.portrait_tpl is None:
+            return ""
+        dy, score = self.portrait_tpl.find_row(gray, scale, PORTRAIT_NEAR_SCORE,
+                                               PORTRAIT_SHIFT_SCORE)
+        info.append(f"portrait: {score:.2f} (row offset {dy})")
+        if dy is None:
+            return ""
+        p = ROW_PITCH_REF * scale
+        name_x = self.portrait_tpl.x - PORTRAIT_BOX[0] * p
+        name_y = self.portrait_tpl.y + dy - PORTRAIT_BOX[1] * p
+        for l in lines:
+            # A name starts in the name column; the reboot timer ("117s",
+            # sometimes read as letters) sits far right of it.
+            if (abs(l.y - name_y) <= NAME_ROW_TOL * p
+                    and abs(l.x - name_x) <= NAME_COLUMN_TOL * p
+                    and sum(c.isalpha() for c in l.text) >= 3 and not self._maybe_target(l)):
+                info.append(f"portrait row holds another name: {l.text!r}")
+                return ""
+        box = (round(name_x + DEAD_ZONE[0] * p), round(name_y + DEAD_ZONE[1] * p),
+               round(name_x + DEAD_ZONE[2] * p), round(name_y + DEAD_ZONE[3] * p))
+        rgb = np.asarray(frame.crop(box).convert("RGB"), dtype=np.int16)
+        red = (rgb[..., 0] > 170) & (rgb[..., 1] < 90) & (rgb[..., 2] < 130)
+        red_share = float(red.mean()) if red.size else 0.0
+        info.append(f"red name share: {red_share:.3f} (dead if >= {DEAD_RED_MIN})")
+        return "dead" if red_share >= DEAD_RED_MIN else "present"
 
     def quick_present(self, frame: Image.Image) -> bool:
         """Fast path (pixel template only, no OCR): True when the target name
@@ -225,6 +308,11 @@ class MatchTracker:
             v = Verdict(event="" if self.armed else "armed")
             self.armed = True
             self.target_tpl = NameTemplate.from_line(gray, best)
+            for l in target_lines:
+                portrait = _portrait_from_line(gray, l, self.target, scale)
+                if portrait is not None:
+                    self.portrait_tpl = portrait
+                    break
             for l in lines:
                 if not self._maybe_target(l) and len(l.norm) >= 3:
                     self.others[l.norm] = NameTemplate.from_line(gray, l)
@@ -250,7 +338,13 @@ class MatchTracker:
             # stay, so visible anchors prove nothing here.
             return Verdict(event="hud_hidden", info=info)
 
-        anchors = [n for n, t in self.others.items() if t.match(gray, scale)[0]]
+        row = self._target_row(frame, gray, scale, lines, info)
+        if row == "present" or (row == "dead" and not self.leave_when_dead):
+            # Name unreadable (grey / red) but the row is still there.
+            self._clear_missing()
+            return Verdict(event="target_row_" + row, info=info)
+
+        anchors =[n for n, t in self.others.items() if t.match(gray, scale)[0]]
         anchors += [l.text for l in lines if self._known_other(l)]
         info.append(f"anchors visible: {anchors}")
         if not anchors:
