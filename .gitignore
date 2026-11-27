@@ -1,0 +1,17 @@
+# Screenshots (local only, used as reference for development)
+images/
+
+# graphify output
+graphify-out/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local settings (target player name)
+config.json
+
+# Debug screenshots
+debug/

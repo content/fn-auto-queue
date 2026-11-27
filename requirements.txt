@@ -1,0 +1,13 @@
+mss==10.2.0
+numpy==2.2.6
+pillow==12.3.0
+PyDirectInput==1.0.4
+pywin32==312
+rich==15.0.0
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Globalization==3.2.1
+winrt-Windows.Graphics.Imaging==3.2.1
+winrt-Windows.Media.Ocr==3.2.1
+winrt-Windows.Storage.Streams==3.2.1
