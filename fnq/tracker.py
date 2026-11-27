@@ -180,6 +180,16 @@ class MatchTracker:
         return (not self._maybe_target(line)
                 and any(similarity(o, line.norm) >= self.threshold for o in self.others))
 
+    def squad_read_done(self, lines: list[OcrLine]) -> bool:
+        """Early stop for the squad list OCR: True once `lines` hold the
+        target and every other squad member read earlier in this match, so
+        more OCR variants would add nothing. When anything is missing, every
+        variant runs, so the "missing" decision always gets the full read."""
+        if not any(self._is_target(l) for l in lines):
+            return False
+        return all(any(similarity(o, l.norm) >= self.threshold for l in lines)
+                   for o in self.others)
+
     def quick_present(self, frame: Image.Image) -> bool:
         """Fast path (pixel template only, no OCR): True when the target name
         is still visible. False means "not sure": run the full update()."""

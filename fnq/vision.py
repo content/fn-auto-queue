@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Callable
 
 from PIL import Image
 
@@ -50,6 +51,8 @@ MENU_DARK_MAX = 60                  # every channel below this = panel backgroun
 NAV_WORDS = ("SHOP", "LOCKER", "QUESTS", "COMPETE", "CAREER", "TREASURE")
 NAV_MIN_WORDS = 2
 LOADING_WORDS = ("CONNECTING", "LOADING")
+# Squad list OCR variants as (upscale, grayscale), cheapest first.
+SQUAD_PASSES = ((2, True), (3, True), (3, False))
 
 
 class State(Enum):
@@ -124,7 +127,9 @@ class Vision:
         return lines
 
     # -- detection ----------------------------------------------------------
-    def detect(self, frame: Image.Image) -> Detection:
+    def detect(self, frame: Image.Image,
+               squad_done: Callable[[list[OcrLine]], bool] | None = None) -> Detection:
+        """`squad_done`: early stop for the squad list OCR (see read_squad)."""
         dbg: list[str] = []
 
         # Error dialog ("THERE WAS A PROBLEM" / "Network Connection Lost") can
@@ -171,8 +176,8 @@ class Vision:
             cx, cy = ret.center
             return Detection(State.MATCH_RECAP, recap_click=(round(cx), round(cy)), debug=dbg)
 
-        squad = self.read_squad(frame)
-        hud = self.own_hud_visible(frame)
+        squad = self.read_squad(frame, squad_done)
+        hud =self.own_hud_visible(frame)
         dbg.append(f"squad OCR: {[l.text for l in squad]}")
         dbg.append(f"own HUD visible: {hud}")
         # The squad list collapses when teammates are far away or gone (in a
@@ -199,15 +204,20 @@ class Vision:
             return Detection(State.LOBBY_MATCHMAKING, debug=dbg)
         return Detection(State.LOBBY_OTHER, debug=dbg)
 
-    def read_squad(self, frame: Image.Image) -> list[OcrLine]:
+    def read_squad(self, frame: Image.Image,
+                   done: Callable[[list[OcrLine]], bool] | None = None) -> list[OcrLine]:
         """OCR the squad list with several preprocessing variants, merged.
 
         Windows OCR sometimes drops a line in one variant; a name counts as
-        read if any variant reads it.
+        read if any variant reads it. `done` stops early once the lines read
+        so far hold everything the caller needs (each variant costs one OCR
+        read); without it, every variant runs.
         """
-        lines = self.ocr_region(frame, SQUAD_LIST, scale=2, gray=True)
-        lines += self.ocr_region(frame, SQUAD_LIST, scale=3, gray=True)
-        lines += self.ocr_region(frame, SQUAD_LIST, scale=3, gray=False)
+        lines: list[OcrLine] = []
+        for scale, gray in SQUAD_PASSES:
+            lines += self.ocr_region(frame, SQUAD_LIST, scale=scale, gray=gray)
+            if done is not None and done(lines):
+                break
         return lines
 
     def own_hud_visible(self, frame: Image.Image) -> bool:

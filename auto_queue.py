@@ -167,7 +167,7 @@ class Bot:
         if self.state == State.INGAME and self.tracker.armed:
             if self.tracker.quick_present(frame) and now < self.next_ocr_refresh:
                 return True
-            lines = self.vision.read_squad(frame)
+            lines = self.vision.read_squad(frame, self.tracker.squad_read_done)
             v = self.track(frame, lines, now)
             self.next_ocr_refresh = now + self.cfg["ocr_refresh_sec"]
             self.handle_verdict(frame, v, [f"squad OCR: {[l.text for l in lines]}"])
@@ -175,7 +175,7 @@ class Bot:
                 return True
             # HUD not readable: maybe the match ended. Fall through to full detection.
 
-        det = self.vision.detect(frame)
+        det = self.vision.detect(frame, self.tracker.squad_read_done)
         self.set_state(det.state, frame, det.debug)
 
         if det.state == State.LOBBY_NOT_READY:
@@ -319,7 +319,7 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
         if region:
             x, y, w, h = (int(v) for v in region.split(","))
             frame = frame.crop((x, y, x + w, y + h))
-        det = vision.detect(frame)
+        det = vision.detect(frame, tracker.squad_read_done if tracker else None)
         print(f"{path}: {det.state.value}")
         for d in det.debug:
             print("   ", d)
