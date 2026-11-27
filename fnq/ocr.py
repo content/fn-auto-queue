@@ -38,15 +38,32 @@ class OcrLine:
         return self.x + self.w / 2, self.y + self.h / 2
 
 
-def normalize(text: str) -> str:
-    """Lowercase, strip accents and keep only letters and digits.
+# Letters that NFKD does not split into base letter + accent, and Cyrillic
+# lookalikes used in player names, mapped to the Latin letter OCR reads.
+_LOOKALIKES = str.maketrans({
+    "ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "ß": "ss", "æ": "ae", "œ": "oe",
+    "|": "l",
+    "а": "a", "в": "b", "е": "e", "ё": "e", "к": "k", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "і": "i", "ї": "i", "ј": "j",
+    "ѕ": "s", "ԁ": "d", "ɡ": "g", "ո": "n", "ս": "u",
+})
+# Characters Windows OCR swaps in the Fortnite font ("READY" -> "READV",
+# "Tiggentyű" -> "Tiggentvü"). Both sides of every comparison are folded the
+# same way, so only these swaps are forgiven.
+_OCR_FOLD = str.maketrans("y015lu", "voisiv")
 
-    "Tiggentyű" -> "tiggentyu". OCR often drops or mangles accented letters,
-    so names are always compared in this form.
+
+def normalize(text: str) -> str:
+    """Lowercase, map lookalike letters, strip accents, keep only letters and
+    digits, then fold characters OCR often swaps.
+
+    "Tiggentyű" -> "tiggentvv". OCR often drops or mangles accented letters,
+    so names and UI words are always compared in this form.
     """
+    text = text.lower().translate(_LOOKALIKES)
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9]", "", text.lower())
+    return re.sub(r"[^a-z0-9]", "", text).translate(_OCR_FOLD)
 
 
 def similarity(needle: str, haystack: str) -> float:
