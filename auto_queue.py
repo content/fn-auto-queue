@@ -50,12 +50,15 @@ DEFAULT_CONFIG = {
     "leave_when_target_dead": True,
     "name_match_threshold": 0.75,
     "ready_click_cooldown_sec": 4.0,
+    # Minimum time between SPACE rounds on the placement / XP screen.
+    "skip_press_cooldown_sec": 1.5,
     # Move the game window to the top-left corner of the screen when found.
     "move_window_to_origin": True,
     # Save screenshots of important events into debug/<run>/.
     "debug_screenshots": True,
 }
 STOP_KEY = 0x77  # VK_F8
+SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
 log = ui.log
 
 
@@ -194,12 +197,12 @@ class Bot:
                 self.win.click(*det.continue_click)
                 self.last_recap_click = time.time()
         elif det.state == State.PLACEMENT:
-            if time.time() - self.last_skip_press >= self.cfg["ready_click_cooldown_sec"]:
+            if time.time() - self.last_skip_press >= self.cfg["skip_press_cooldown_sec"]:
                 log(f"Placement screen - pressing SPACE x{det.skip_presses}", "action")
                 self.dbg.save(frame, "press_skip_placement", det.debug)
                 for i in range(det.skip_presses):
                     if i:
-                        sleep_checked(0.6)
+                        sleep_checked(SKIP_PRESS_GAP_SEC)
                     self.win.press("space")
                 self.last_skip_press = time.time()
         elif det.state == State.MATCH_RECAP:

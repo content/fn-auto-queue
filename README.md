@@ -175,6 +175,7 @@ Replay a run offline:
 | `debug_screenshots` | true | Save debug screenshots into `debug/` |
 | `name_match_threshold` | 0.75 | Fuzzy name match score (0–1) |
 | `ready_click_cooldown_sec` | 4.0 | Minimum time between READY clicks |
+| `skip_press_cooldown_sec` | 1.5 | Minimum time between SPACE rounds on the placement screen |
 | `move_window_to_origin` | true | Move the game window to the top-left corner of the screen (0, 0) when it is found |
 
 ## Testing detection on screenshots
