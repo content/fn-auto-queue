@@ -205,6 +205,12 @@ class Bot:
                         sleep_checked(SKIP_PRESS_GAP_SEC)
                     self.win.press("space")
                 self.last_skip_press = time.time()
+        elif det.state == State.REWARD:
+            if time.time() - self.last_recap_click >= self.cfg["ready_click_cooldown_sec"]:
+                log("Reward screen - clicking CLAIM", "action")
+                self.dbg.save(frame, "click_claim", det.debug + [f"click {det.claim_click}"])
+                self.win.click(*det.claim_click)
+                self.last_recap_click = time.time()
         elif det.state == State.MATCH_RECAP:
             if time.time() - self.last_recap_click >= self.cfg["ready_click_cooldown_sec"]:
                 log("Match recap - clicking Return to lobby", "action")
@@ -340,6 +346,8 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
             print("    Return to lobby click:", det.recap_click)
         if det.continue_click:
             print("    CONTINUE click:", det.continue_click)
+        if det.claim_click:
+            print("    CLAIM click:", det.claim_click)
         if tracker and det.state == State.INGAME:
             v = tracker.update(frame, det.squad_lines, now,
                                own_hud=vision.own_hud_visible(frame),

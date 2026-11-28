@@ -27,6 +27,7 @@ MENU_PANEL = (830, 0, 1280, 720)    # right side panel opened with ESC
 RECAP_BUTTONS = (840, 220, 1260, 360)  # "RETURN TO LOBBY" / "PLAY AGAIN" after a match
 ERROR_DIALOG = (240, 220, 1040, 560)   # centered "THERE WAS A PROBLEM" dialog + CONTINUE
 PLACEMENT = (300, 0, 980, 220)      # "YOU PLACED #N" banner after the match ends
+REWARD_BUTTONS = (240, 590, 1040, 715)  # "CLAIM" / "CLAIM ALL" under a reward ("TREASURE FOUND!")
 # "YOU PLACED" sits around y=135 on the elimination screen and moves up to
 # y=45 on the following XP screen. Below this line = first screen.
 PLACEMENT_XP_MAX_Y = 90
@@ -45,6 +46,7 @@ HEALTH_PLUS_POINT = (34, 668)
 READY_YELLOW = (247, 255, 26)
 BUTTON_YELLOW = (255, 245, 0)       # CONTINUE button of the error dialog
 CANCEL_CREAM = (255, 228, 173)
+CLAIM_CREAM = (255, 235, 192)       # CLAIM / CLAIM ALL button of the reward screen
 COLOR_TOLERANCE = 45
 MENU_DARK_MAX = 60                  # every channel below this = panel background
 
@@ -68,6 +70,7 @@ class State(Enum):
     INGAME = "In match"
     PLACEMENT = "Placement screen"
     MATCH_RECAP = "Match recap"
+    REWARD = "Reward screen"
     ERROR_DIALOG = "Error dialog"
     UNKNOWN = "Transition"
 
@@ -84,6 +87,7 @@ class Detection:
     ready_click: tuple[int, int] | None = None   # client coords of READY button
     recap_click: tuple[int, int] | None = None   # client coords of RETURN TO LOBBY
     continue_click: tuple[int, int] | None = None  # client coords of error CONTINUE
+    claim_click: tuple[int, int] | None = None   # client coords of reward CLAIM / CLAIM ALL
     skip_presses: int = 0                        # SPACE presses to skip placement / XP
     squad_lines: list[OcrLine] = field(default_factory=list)
     debug: list[str] = field(default_factory=list)
@@ -160,6 +164,21 @@ class Vision:
         dbg.append(f"loading OCR: {[l.text for l in loading]}")
         if any(find_line(loading, w, threshold=0.8) for w in LOADING_WORDS):
             return Detection(State.LOADING, debug=dbg)
+
+        # Reward screen ("TREASURE FOUND!"): any button with "CLAIM" in it
+        # ("CLAIM" or "CLAIM ALL") closes the whole screen after a short
+        # animation. The cream button background confirms the OCR hit.
+        reward = self.ocr_region(frame, REWARD_BUTTONS)
+        dbg.append(f"reward OCR: {[l.text for l in reward]}")
+        claim = find_line(reward, "CLAIM", threshold=0.8)
+        if claim:
+            sy = self.scale_y(frame)
+            bx, by = round(claim.x - 10 * sy), round(claim.y + claim.h / 2)
+            px = frame.getpixel((max(0, bx), by))
+            dbg.append(f"claim button pixel: {px[:3]}")
+            if color_close(px, CLAIM_CREAM):
+                cx, cy = claim.center
+                return Detection(State.REWARD, claim_click=(round(cx), round(cy)), debug=dbg)
 
         # The match recap also shows "YOU PLACED #N" at the top, so its
         # buttons are checked before the placement banner.

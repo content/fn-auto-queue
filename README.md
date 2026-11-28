@@ -8,7 +8,9 @@ Python script that watches the Fortnite game window and reacts to what it sees o
    and clicks **Return to lobby**.
 3. On the match recap screen after an elimination (`RETURN TO LOBBY` / `PLAY AGAIN`)
    it clicks **Return to lobby**.
-4. Back in the lobby the loop starts again.
+4. On a reward screen (for example "TREASURE FOUND!") it clicks **CLAIM** or
+   **CLAIM ALL**.
+5. Back in the lobby the loop starts again.
 
 ## Requirements
 
@@ -91,6 +93,7 @@ plus a pixel colour check:
 | Lobby, matchmaking | lobby + `CANCEL` (for example with `Finding Server`), cream button pixel | wait |
 | Loading | OCR finds `CONNECTING` / `LOADING` bottom left | wait |
 | Error dialog | OCR finds `CONTINUE` in the screen centre on a yellow button (e.g. "There was a problem – Network Connection Lost"); checked first | click CONTINUE |
+| Reward screen | OCR finds a button with `CLAIM` in it (`CLAIM` or `CLAIM ALL`) at the bottom centre, cream button pixel | click it (the screen closes after a short animation) |
 | Match recap | OCR finds `RETURN TO LOBBY` and `PLAY AGAIN` on the right | click Return to lobby |
 | In match | OCR reads names in the bottom-left squad list, or the own health bar is visible | watch target |
 | Unknown | none of the above (transitions) | wait |
@@ -152,6 +155,7 @@ the game area plus a `.txt` with the OCR text and tracker scores, for:
   row is still in the squad list (max one per 10 s),
 - `click_recap_return`: Return to lobby clicked on the match recap screen,
 - `click_error_continue`: CONTINUE clicked on an error dialog,
+- `click_claim`: CLAIM / CLAIM ALL clicked on a reward screen,
 - the last 15 in-match frames before a leave (`before_leave_histNN`) and every menu step.
 
 Replay a run offline:
