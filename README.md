@@ -95,7 +95,7 @@ plus a pixel colour check:
 | Error dialog | OCR finds `CONTINUE` in the screen centre on a yellow button (e.g. "There was a problem – Network Connection Lost"); checked first | click CONTINUE |
 | Reward screen | OCR finds a button with `CLAIM` in it (`CLAIM` or `CLAIM ALL`) at the bottom centre, cream button pixel | click it (the screen closes after a short animation) |
 | Match recap | OCR finds `RETURN TO LOBBY` and `PLAY AGAIN` on the right | click Return to lobby |
-| In match | OCR reads names in the bottom-left squad list, or the own health bar is visible | watch target (only after the drop from the battle bus) |
+| In match | OCR reads names in the bottom-left squad list, or the own health bar is visible | watch target (only once the battle bus was seen) |
 | Unknown | none of the above (transitions) | wait |
 
 Leave logic. Every error is designed to keep the bot in the match, not to make it leave:
@@ -103,10 +103,9 @@ Leave logic. Every error is designed to keep the bot in the match, not to make i
 0. Nothing is watched on the pregame island, where players load in late and drop out
    of the squad list. The key prompt right of the screen centre is read instead:
    `Space TO JUMP` marks the battle bus (the falling prompts `ENTER FREE FALL` /
-   `TO DEPLOY ...` also show on pregame launch pads, `TO JUMP` does not). The next
-   `Space` prompt without `JUMP`, or `TO JUMP` gone for 15 s, marks the drop, and only
-   then does the tracker start. If the bus is never seen, it starts
-   `drop_gate_timeout_sec` after the match loaded.
+   `TO DEPLOY ...` also show on pregame launch pads, `TO JUMP` does not). By the bus
+   every player has loaded in, so the tracker starts there. If the bus is never seen,
+   it starts `bus_gate_timeout_sec` after the match loaded.
 1. The tracker is armed only after OCR has read the target name in this match.
 2. When the target is read, a pixel template of the name is saved.
 3. A check counts as "missing" only when **both** checks fail:
@@ -154,7 +153,7 @@ the game area plus a `.txt` with the OCR text and tracker scores, for:
 - every state change and READY click,
 - the target being armed,
 - every counted "missing" check,
-- `battle_bus` / `dropped`: bus prompt first read, and the drop that starts the watch,
+- `battle_bus`: bus prompt first read, which starts the watch,
 - `ocr_miss_pixel_present`: OCR missed the target but the template still saw it (the
   case that caused false leaves before; max one per 5 s),
 - `hud_hidden` (max one per 10 s),
@@ -183,7 +182,7 @@ Replay a run offline:
 | `missing_checks_to_leave` | 5 | Consecutive counted misses before leaving |
 | `missing_seconds_to_leave` | 1.5 | Minimum time the target must be missing before leaving |
 | `missing_seconds_hud_only` | 4.0 | Same, when only the own health bar is the reference (duo or collapsed list) |
-| `drop_gate_timeout_sec` | 300 | Start watching this many seconds after the match loaded even if the battle bus was never seen |
+| `bus_gate_timeout_sec` | 300 | Start watching this many seconds after the match loaded even if the battle bus was never seen |
 | `leave_when_target_dead` | true | Target eliminated (red name, reboot timer) but still in the match: `true` leaves, `false` stays until the target's row disappears (the target left) |
 | `debug_screenshots` | true | Save debug screenshots into `debug/` |
 | `name_match_threshold` | 0.75 | Fuzzy name match score (0–1) |

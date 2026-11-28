@@ -31,7 +31,7 @@ REWARD_BUTTONS = (240, 590, 1040, 715)  # "CLAIM" / "CLAIM ALL" under a reward (
 # Key prompt right of the screen centre: "Space TO JUMP" on the battle bus,
 # "Space ENTER FREE FALL" / "Space TO DEPLOY ..." while falling. The falling
 # prompts also show on the pregame island (launch pads), "TO JUMP" does not.
-DROP_PROMPT = (660, 355, 1060, 435)
+BUS_PROMPT = (660, 355, 1060, 435)
 # "YOU PLACED" sits around y=135 on the elimination screen and moves up to
 # y=45 on the following XP screen. Below this line = first screen.
 PLACEMENT_XP_MAX_Y = 90
@@ -266,9 +266,9 @@ class Vision:
         return (self.ocr_region(frame, full, scale=1, gray=True)
                 + self.ocr_region(frame, full, scale=2, gray=True))
 
-    def drop_prompt(self, frame: Image.Image) -> list[OcrLine]:
+    def bus_prompt(self, frame: Image.Image) -> list[OcrLine]:
         """Key prompt near the screen centre ("Space TO JUMP", ...)."""
-        return self.ocr_region(frame, DROP_PROMPT, scale=2, gray=True)
+        return self.ocr_region(frame, BUS_PROMPT, scale=2, gray=True)
 
     def menu_lines(self, frame: Image.Image) -> list[OcrLine]:
         return self.ocr_region(frame, MENU_PANEL)

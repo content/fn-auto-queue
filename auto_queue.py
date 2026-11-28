@@ -48,10 +48,10 @@ DEFAULT_CONFIG = {
     # Target eliminated (red name, reboot timer) but still in the match:
     # true = leave anyway, false = stay until the target's row disappears.
     "leave_when_target_dead": True,
-    # The target is watched only after the drop from the battle bus (pregame
+    # The target is watched only once the battle bus is seen (on the pregame
     # island players load in and out of the squad list). If the bus is never
     # seen, watching starts anyway this many seconds after the match loaded.
-    "drop_gate_timeout_sec": 300.0,
+    "bus_gate_timeout_sec": 300.0,
     "name_match_threshold": 0.75,
     "ready_click_cooldown_sec": 4.0,
     # Minimum time between SPACE rounds on the placement / XP screen.
@@ -63,11 +63,7 @@ DEFAULT_CONFIG = {
 }
 STOP_KEY = 0x77  # VK_F8
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
-# On the bus, "TO JUMP" not read for this long also counts as dropped (the
-# falling prompt can be covered by the map or a reward banner).
-BUS_PROMPT_GONE_SEC = 15.0
-JUMP_WORD = normalize("JUMP")
-SPACE_WORD = normalize("Space")
+JUMP_WORD = normalize("JUMP")  # "Space TO JUMP" on the battle bus
 log = ui.log
 
 
@@ -125,50 +121,40 @@ class Bot:
         self.warned_size = False
         self.prepared_hwnd = None
         self.status: ui.StatusBar | None = None
-        self.reset_drop()
+        self.reset_bus_gate()
 
-    def reset_drop(self) -> None:
-        self.drop_phase = "pregame"   # pregame -> bus -> dropped
+    def reset_bus_gate(self) -> None:
+        self.bus_seen = False
         self.match_seen_at: float | None = None
-        self.bus_jump_at = 0.0
 
     @property
     def target_status(self) -> str:
-        if self.state == State.INGAME and self.drop_phase != "dropped":
-            return "waiting for bus" if self.drop_phase == "pregame" else "on bus"
+        if self.state == State.INGAME and not self.bus_seen:
+            return "waiting for bus"
         return self.tracker.status
 
-    def drop_gate(self, frame: Image.Image, now: float) -> bool:
-        """True once the own player has left the battle bus. Before that the
+    def bus_gate(self, frame: Image.Image, now: float) -> bool:
+        """True once the battle bus was seen in this match. Before that the
         target is not watched: on the pregame island players load in late and
-        drop out of the squad list. "Space TO JUMP" marks the bus; the next
-        "Space" prompt without "JUMP" (free fall / deploy glider) marks the drop."""
-        if self.drop_phase == "dropped":
+        drop out of the squad list. By the bus everyone is in. "Space TO JUMP"
+        marks the bus; the falling prompts ("ENTER FREE FALL", "TO DEPLOY")
+        also show on pregame launch pads, so they are not used."""
+        if self.bus_seen:
             return True
         if self.match_seen_at is None:
             self.match_seen_at = now
-        lines = self.vision.drop_prompt(frame)
-        info = [f"drop prompt OCR: {[l.text for l in lines]}"]
-        jump = any(JUMP_WORD in l.norm for l in lines)
-        space = any(SPACE_WORD in l.norm for l in lines)
+        lines = self.vision.bus_prompt(frame)
+        info = [f"bus prompt OCR: {[l.text for l in lines]}"]
         reason = ""
-        if jump:
-            if self.drop_phase == "pregame":
-                log("Battle bus - target is watched after the drop.", "info")
-                self.dbg.save(frame, "battle_bus", info)
-                self.drop_phase = "bus"
-            self.bus_jump_at = now
-        elif self.drop_phase == "bus" and space:
-            reason = "falling from the bus"
-        elif self.drop_phase == "bus" and now - self.bus_jump_at > BUS_PROMPT_GONE_SEC:
-            reason = f"bus prompt gone for {BUS_PROMPT_GONE_SEC:g} s"
-        elif now - self.match_seen_at > self.cfg["drop_gate_timeout_sec"]:
-            reason = f"bus not seen in {self.cfg['drop_gate_timeout_sec']:g} s"
+        if any(JUMP_WORD in l.norm for l in lines):
+            reason = "battle bus"
+        elif now - self.match_seen_at > self.cfg["bus_gate_timeout_sec"]:
+            reason = f"bus not seen in {self.cfg['bus_gate_timeout_sec']:g} s"
         if not reason:
             return False
-        log(f"Dropped ({reason}) - watching target.", "ok")
-        self.dbg.save(frame, "dropped", info + [reason])
-        self.drop_phase = "dropped"
+        log(f"{reason[0].upper() + reason[1:]} - watching target.", "ok")
+        self.dbg.save(frame, "battle_bus", info + [reason])
+        self.bus_seen = True
         self.tracker.reset()  # forget anything seen on the pregame island
         return True
 
@@ -196,7 +182,7 @@ class Bot:
             if self.tracker.armed:
                 log("Match over / back in lobby: target watch reset.", "info")
             self.tracker.reset()
-            self.reset_drop()
+            self.reset_bus_gate()
             self.dbg.clear_ring()
 
     # -- main loop --------------------------------------------------------
@@ -274,7 +260,7 @@ class Bot:
                 self.win.click(*det.recap_click)
                 self.last_recap_click = time.time()
         elif det.state == State.INGAME:
-            if not self.drop_gate(frame, now):
+            if not self.bus_gate(frame, now):
                 return False
             v = self.track(frame, det.squad_lines, now)
             self.next_ocr_refresh = now + self.cfg["ocr_refresh_sec"]
@@ -407,10 +393,9 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
         if det.claim_click:
             print("    CLAIM click:", det.claim_click)
         if det.state == State.INGAME:
-            prompt = [l.text for l in vision.drop_prompt(frame)]
-            print(f"    drop prompt: {prompt} -> "
-                  f"jump={any(JUMP_WORD in normalize(t) for t in prompt)} "
-                  f"space={any(SPACE_WORD in normalize(t) for t in prompt)}")
+            prompt = [l.text for l in vision.bus_prompt(frame)]
+            print(f"    bus prompt: {prompt} -> "
+                  f"bus={any(JUMP_WORD in normalize(t) for t in prompt)}")
         if tracker and det.state == State.INGAME:
             v = tracker.update(frame, det.squad_lines, now,
                                own_hud=vision.own_hud_visible(frame),
