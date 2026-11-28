@@ -28,6 +28,10 @@ RECAP_BUTTONS = (840, 220, 1260, 360)  # "RETURN TO LOBBY" / "PLAY AGAIN" after 
 ERROR_DIALOG = (240, 220, 1040, 560)   # centered "THERE WAS A PROBLEM" dialog + CONTINUE
 PLACEMENT = (300, 0, 980, 220)      # "YOU PLACED #N" banner after the match ends
 REWARD_BUTTONS = (240, 590, 1040, 715)  # "CLAIM" / "CLAIM ALL" under a reward ("TREASURE FOUND!")
+# Key prompt right of the screen centre: "Space TO JUMP" on the battle bus,
+# "Space ENTER FREE FALL" / "Space TO DEPLOY ..." while falling. The falling
+# prompts also show on the pregame island (launch pads), "TO JUMP" does not.
+DROP_PROMPT = (660, 355, 1060, 435)
 # "YOU PLACED" sits around y=135 on the elimination screen and moves up to
 # y=45 on the following XP screen. Below this line = first screen.
 PLACEMENT_XP_MAX_Y = 90
@@ -261,6 +265,10 @@ class Vision:
         full = (0, 0, REF_W, REF_H)
         return (self.ocr_region(frame, full, scale=1, gray=True)
                 + self.ocr_region(frame, full, scale=2, gray=True))
+
+    def drop_prompt(self, frame: Image.Image) -> list[OcrLine]:
+        """Key prompt near the screen centre ("Space TO JUMP", ...)."""
+        return self.ocr_region(frame, DROP_PROMPT, scale=2, gray=True)
 
     def menu_lines(self, frame: Image.Image) -> list[OcrLine]:
         return self.ocr_region(frame, MENU_PANEL)
