@@ -22,7 +22,7 @@ from PIL import Image
 from fnq import ui
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
-from fnq.party import PartyActions, SocialReader, name_matches
+from fnq.party import PartyActions, PartyInfo, SocialReader, name_matches
 from fnq.relay import Relay, make_relay
 from fnq.restart import GameRestarter
 from fnq.watchdog import Watchdog
@@ -111,6 +111,7 @@ DEFAULT_CONFIG = {
     "relay_invite_pending_sec": 300.0,  # an invite received in a match waits this long for the lobby
 }
 STOP_KEY = 0x77  # VK_F8
+INVITE_KEY = 0x76  # VK_F7: invite the saved party members now
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
 JUMP_WORD = normalize("JUMP")  # "Space TO JUMP" on the battle bus
 log = ui.log
@@ -118,6 +119,11 @@ log = ui.log
 
 def stop_requested() -> bool:
     return bool(win32api.GetAsyncKeyState(STOP_KEY) & 0x8000)
+
+
+def invite_requested() -> bool:
+    """F7 pressed since the last call (bit 0) or held now (bit 15)."""
+    return bool(win32api.GetAsyncKeyState(INVITE_KEY) & 0x8001)
 
 
 def sleep_checked(seconds: float) -> None:
@@ -264,11 +270,14 @@ class Bot:
     def run(self) -> None:
         with ui.StatusBar(self.target) as status:
             self.status = status
+            invite_requested()  # forget F7 presses made before the start
             while True:
                 t0 = time.perf_counter()
                 self.prepare_window()
                 frame = self.win.capture()
                 fast = self.step(frame)
+                if invite_requested():
+                    self.manual_invite()
                 self.handle_relay()
                 if self.restarter:
                     self.restarter.update(time.time(), self.win.hwnd, self.state)
@@ -339,16 +348,7 @@ class Bot:
         if not info.ok:
             log("Party: party list not readable; clicking READY anyway.", "warn")
             return True
-        changed = False
-        if info.own and info.own != self.cfg.get("relay_own_name"):
-            self.cfg["relay_own_name"] = info.own
-            changed = True
-        if info.others and info.others != self.cfg.get("relay_party_members"):
-            self.cfg["relay_party_members"] = info.others
-            log(f"Party: members saved: {', '.join(info.others)}", "info")
-            changed = True
-        if changed:
-            save_config(self.cfg)
+        self.remember_party(info)
         if info.others:
             return True
         known = self.cfg.get("relay_party_members") or []
@@ -356,13 +356,62 @@ class Bot:
             log("Party: alone and no earlier party members known.", "warn")
             return True
         log(f"Party: alone - inviting {', '.join(known)}", "action")
-        invited = self.party.invite(known)
-        self.last_invite_sent = time.time()
+        self.send_invites(info.own, known)
         self.last_party_check = 0.0  # check again once the hold is over
-        if invited:
-            self.relay.send_invite(info.own, invited)
         self.hold_ready_until = time.time() + self.cfg["relay_invite_wait_sec"]
         return False
+
+    def remember_party(self, info: PartyInfo) -> None:
+        """Save the own name and the other members in config.json. A smaller
+        party than the saved one only adds names, so a member who is missing
+        for a moment (crash, left for a game) is not forgotten."""
+        thr = self.cfg["name_match_threshold"]
+        saved = list(self.cfg.get("relay_party_members") or [])
+        if len(info.others) >= len(saved):
+            members = list(info.others)
+        else:
+            members = saved + [n for n in info.others
+                               if not any(name_matches(n, s, thr) for s in saved)]
+        changed = False
+        if info.own and info.own != self.cfg.get("relay_own_name"):
+            self.cfg["relay_own_name"] = info.own
+            changed = True
+        if members != saved:
+            self.cfg["relay_party_members"] = members
+            log(f"Party: members saved: {', '.join(members)}", "info")
+            changed = True
+        if changed:
+            save_config(self.cfg)
+
+    def send_invites(self, own: str, names: list[str]) -> list[str]:
+        """Invite `names` from the friend list, then tell the room."""
+        invited = self.party.invite(names)
+        self.last_invite_sent = time.time()
+        if invited and self.relay:
+            self.relay.send_invite(own or self.cfg.get("relay_own_name", ""), invited)
+        return invited
+
+    def manual_invite(self) -> None:
+        """F7: invite every saved member who is not in the party now."""
+        log("F7 - inviting the party", "action")
+        info = self.party.read_party()
+        if info.ok:
+            self.remember_party(info)
+        known = self.cfg.get("relay_party_members") or []
+        if not known:
+            log("Party: no saved party members yet. Play once together, or set "
+                "relay_party_members in config.json.", "warn")
+            return
+        thr = self.cfg["name_match_threshold"]
+        missing = [n for n in known
+                   if not any(name_matches(n, o, thr) for o in info.others)]
+        if not missing:
+            log("Party: everyone is already in the party.", "ok")
+            return
+        invited = self.send_invites(info.own, missing)
+        log(f"Party: invited {', '.join(invited) or 'nobody'}"
+            + ("" if self.relay else " (relay off: the others must accept by hand)"), "ok")
+        invite_requested()  # drop F7 presses made during the flow
 
     def step(self, frame: Image.Image | None) -> bool:
         """One check. Returns True when the fast in-match interval applies."""
@@ -560,6 +609,8 @@ def run(cfg: dict) -> None:
         ("Auto restart", f"on (window gone {cfg['restart_after_missing_sec']:g} s, "
                          f"max {cfg['restart_max_per_30min']} / 30 min)"
                          if cfg["auto_restart"] else "off"),
+        ("Invite party", "F7 (saved members: "
+                         f"{', '.join(cfg.get('relay_party_members') or []) or 'none yet'})"),
         ("Stop", "F8 or Ctrl+C"),
     ])
     try:

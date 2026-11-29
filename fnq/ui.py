@@ -114,4 +114,4 @@ class StatusBar:
             Text.assemble(("Uptime ", "grey62"), (f"{up // 3600:02d}:{up % 3600 // 60:02d}:{up % 60:02d}", "white")),
         )
         return Panel(t, box=box.ROUNDED, border_style="bright_black",
-                     subtitle="[grey50]F8 = stop[/]", subtitle_align="right")
+                     subtitle="[grey50]F7 = invite party  •  F8 = stop[/]", subtitle_align="right")

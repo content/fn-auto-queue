@@ -333,6 +333,14 @@ before it clicks READY (at most every `relay_party_check_sec`) and reads the
 *Party members* list. The first row is the bot itself (`relay_own_name`); the other
 names are saved in `relay_party_members`, so they survive a restart.
 
+A smaller party than the saved one only adds names: a member who is missing for a
+while (crashed, restarting) stays in the list. A party of the same size or bigger
+replaces the list.
+
+**F7: invite now.** Press F7 any time while the bot runs. It reads the party, then
+invites every saved member who is not in it, and tells the room. Without saved
+members it only logs a warning. The saved members are also shown at startup.
+
 **Alone in the party.** When the list holds only the bot and earlier members are known,
 the bot:
 
