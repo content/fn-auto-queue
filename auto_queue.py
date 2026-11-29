@@ -288,6 +288,12 @@ class Bot:
                 self.dbg.save(frame, "click_ready", det.debug + [f"click {det.ready_click}"])
                 self.win.click(*det.ready_click)
                 self.last_ready_click = time.time()
+        elif det.state == State.LOBBY_STILL_HERE:
+            if time.time() - self.last_ready_click >= self.cfg["ready_click_cooldown_sec"]:
+                log("'Are you still here?' - clicking NOT YET", "action")
+                self.dbg.save(frame, "click_not_yet", det.debug + [f"click {det.not_yet_click}"])
+                self.win.click(*det.not_yet_click)
+                self.last_ready_click = time.time()
         elif det.state == State.ERROR_DIALOG:
             if time.time() - self.last_recap_click >= self.cfg["ready_click_cooldown_sec"]:
                 log("Error dialog - clicking CONTINUE", "action")
@@ -509,6 +515,8 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
             print("    CONTINUE click:", det.continue_click)
         if det.claim_click:
             print("    CLAIM click:", det.claim_click)
+        if det.not_yet_click:
+            print("    NOT YET click:", det.not_yet_click)
         if det.state == State.INGAME:
             prompt = [l.text for l in vision.bus_prompt(frame)]
             print(f"    bus prompt: {prompt} -> "

@@ -51,6 +51,7 @@ READY_YELLOW = (247, 255, 26)
 BUTTON_YELLOW = (255, 245, 0)       # CONTINUE button of the error dialog
 CANCEL_CREAM = (255, 228, 173)
 CLAIM_CREAM = (255, 235, 192)       # CLAIM / CLAIM ALL button of the reward screen
+NOT_YET_CREAM = (255, 237, 205)     # NOT YET button of the "ARE YOU STILL HERE?" dialog
 COLOR_TOLERANCE = 45
 MENU_DARK_MAX = 60                  # every channel below this = panel background
 
@@ -67,6 +68,7 @@ class State(Enum):
     NO_WINDOW = "No game window"
     LOADING = "Loading"
     LOBBY_NOT_READY = "Lobby - not ready"
+    LOBBY_STILL_HERE = "Lobby - are you still here?"
     LOBBY_PARTY_IN_MATCH = "Lobby - party still in match"
     LOBBY_WAITING = "Lobby - waiting for party"
     LOBBY_MATCHMAKING = "Lobby - matchmaking"
@@ -80,7 +82,7 @@ class State(Enum):
 
 
 LOBBY_STATES = {
-    State.LOBBY_NOT_READY, State.LOBBY_PARTY_IN_MATCH, State.LOBBY_WAITING,
+    State.LOBBY_NOT_READY, State.LOBBY_STILL_HERE, State.LOBBY_PARTY_IN_MATCH, State.LOBBY_WAITING,
     State.LOBBY_MATCHMAKING, State.LOBBY_OTHER,
 }
 
@@ -92,6 +94,7 @@ class Detection:
     recap_click: tuple[int, int] | None = None   # client coords of RETURN TO LOBBY
     continue_click: tuple[int, int] | None = None  # client coords of error CONTINUE
     claim_click: tuple[int, int] | None = None   # client coords of reward CLAIM / CLAIM ALL
+    not_yet_click: tuple[int, int] | None = None  # client coords of "still here?" NOT YET
     skip_presses: int = 0                        # SPACE presses to skip placement / XP
     squad_lines: list[OcrLine] = field(default_factory=list)
     debug: list[str] = field(default_factory=list)
@@ -157,6 +160,19 @@ class Vision:
             if color_close(px, BUTTON_YELLOW):
                 cx, cy = cont.center
                 return Detection(State.ERROR_DIALOG, continue_click=(round(cx), round(cy)), debug=dbg)
+
+        # "ARE YOU STILL HERE?" ready check (READY / NOT YET). It shows when the
+        # party leader starts a ready check while the bot is not ready, which
+        # usually means the bot was stopped on purpose: answer NOT YET.
+        not_yet = find_line(dialog, "NOT YET", threshold=0.8)
+        if not_yet and find_line(dialog, "STILL HERE", threshold=0.75):
+            sy = self.scale_y(frame)
+            bx, by = round(not_yet.x - 10 * sy), round(not_yet.y + not_yet.h / 2)
+            px = frame.getpixel((max(0, bx), by))
+            dbg.append(f"not yet button pixel: {px[:3]}")
+            if color_close(px, NOT_YET_CREAM):
+                cx, cy = not_yet.center
+                return Detection(State.LOBBY_STILL_HERE, not_yet_click=(round(cx), round(cy)), debug=dbg)
 
         nav = self.ocr_region(frame, TOP_NAV)
         nav_hits = [w for w in NAV_WORDS if find_line(nav, w, threshold=0.8)]
