@@ -217,6 +217,12 @@ Replay a run offline:
 | `relay_room` | – | Party invite room (see [Party invite relay](#party-invite-relay)); asked at every start |
 | `relay_server` | `https://ntfy.sh` | ntfy server that carries the room messages |
 | `relay_max_age_sec` | 120 | Ignore room messages older than this |
+| `relay_party_members` | [] | Last seen party members without the bot; updated by the party check |
+| `relay_own_name` | – | Own name as read from the party list; updated by the party check |
+| `relay_party_check_sec` | 60 | Minimum time between party checks before READY |
+| `relay_invite_wait_sec` | 60 | No READY for this long after sending invites |
+| `relay_accept_timeout_sec` | 20 | Look this long for a received invite in the Social panel |
+| `relay_invite_pending_sec` | 300 | An invite received in a match waits this long for the lobby |
 
 ## Crash restart
 
@@ -318,9 +324,44 @@ Test it on two PCs (or in two consoles) with the same room:
 .\.venv\Scripts\python.exe auto_queue.py --relay-test Tigi     # send an invite from "Tigi", then listen
 ```
 
-Status: the room connection, sending and receiving work. Sending the invites from the
-friend list and accepting them are not automated yet. For now the bot only logs the
-invites it receives.
+### How the invites work
+
+All steps use the Social panel (ESC, first tab). Names are found with OCR, so the
+window must be 16:9 as for the rest of the bot.
+
+**Party check (before READY).** With the relay on, the bot opens the Social panel
+before it clicks READY (at most every `relay_party_check_sec`) and reads the
+*Party members* list. The first row is the bot itself (`relay_own_name`); the other
+names are saved in `relay_party_members`, so they survive a restart.
+
+**Alone in the party.** When the list holds only the bot and earlier members are known,
+the bot:
+
+1. scrolls the Friends list until it finds a member, clicks the name and clicks
+   **Invite to party** (the game then returns to the list by itself, no ESC needed),
+2. repeats this for every member (members without the button, for example offline,
+   are skipped),
+3. closes the panel and posts `invite` with its own name and the invited names,
+4. waits `relay_invite_wait_sec` without READY, then checks the party again.
+
+**Receiving an invite.** A bot whose name is in the message (or every bot when the
+list is empty) opens the Social panel in the lobby, finds the sender's row under
+*Invites* ("Invited you to their party!"), clicks it and clicks **Accept party invite**.
+It looks for `relay_accept_timeout_sec`, because the game invite can arrive later
+than the room message. An invite received during a match waits for the lobby (at most
+`relay_invite_pending_sec`).
+
+If two bots are alone at the same time and invite each other, only the bot with the
+alphabetically greater name accepts, so both end up in one party.
+
+Check the panel parsing on a screenshot of the open Social panel:
+
+```powershell
+.\.venv\Scripts\python.exe auto_queue.py --test images\Social.png
+```
+
+Each decision saves a debug frame: `party_read`, `invite_click`, `invite_no_button`,
+`invite_friend_missing`, `accept_click`, `accept_no_button`, `accept_missing`.
 
 ## Testing detection on screenshots
 

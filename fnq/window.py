@@ -12,6 +12,7 @@ import time
 
 import mss
 import pydirectinput
+import win32api
 import win32con
 import win32gui
 from PIL import Image
@@ -142,6 +143,20 @@ class GameWindow:
         pydirectinput.mouseDown()
         time.sleep(0.06)
         pydirectinput.mouseUp()
+        return True
+
+    def scroll(self, x: int, y: int, notches: int) -> bool:
+        """Mouse wheel at client point (x, y): positive = up, negative = down."""
+        rect = self.client_rect()
+        if rect is None or not self.focus():
+            return False
+        left, top, _, _ = rect
+        pydirectinput.moveTo(left + int(x), top + int(y))
+        time.sleep(0.05)
+        step = 1 if notches > 0 else -1
+        for _ in range(abs(notches)):
+            win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, step * win32con.WHEEL_DELTA, 0)
+            time.sleep(0.02)
         return True
 
     def press(self, key: str) -> bool:

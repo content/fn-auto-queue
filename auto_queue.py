@@ -22,6 +22,7 @@ from PIL import Image
 from fnq import ui
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
+from fnq.party import PartyActions, SocialReader, name_matches
 from fnq.relay import Relay, make_relay, new_room_id
 from fnq.restart import GameRestarter
 from fnq.watchdog import Watchdog
@@ -99,6 +100,15 @@ DEFAULT_CONFIG = {
     "relay_room": "",
     "relay_server": "https://ntfy.sh",
     "relay_max_age_sec": 120.0,  # drop messages older than this
+    # Party invites (relay on): before READY the bot opens the Social panel. If
+    # it is alone, it invites the last known party members from the friend
+    # list and tells the room. Bots that get the message accept the invite.
+    "relay_party_members": [],  # last seen party members (without the bot), kept up to date
+    "relay_own_name": "",  # own name as read from the party list
+    "relay_party_check_sec": 60.0,  # min time between party checks before READY
+    "relay_invite_wait_sec": 60.0,  # no READY this long after sending invites
+    "relay_accept_timeout_sec": 20.0,  # look this long for the received invite
+    "relay_invite_pending_sec": 300.0,  # an invite received in a match waits this long for the lobby
 }
 STOP_KEY = 0x77  # VK_F8
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
@@ -162,6 +172,12 @@ class Bot:
         self.status: ui.StatusBar | None = None
         self.caller: TelegramCaller | None = None  # Telegram alerts, None when off
         self.relay: Relay | None = None  # party invite room, None when off
+        self.party = PartyActions(self.win, self.vision, self.dbg, sleep_checked,
+                                  cfg["name_match_threshold"])
+        self.last_party_check = 0.0
+        self.hold_ready_until = 0.0
+        self.last_invite_sent = 0.0
+        self.pending_invite: tuple[str, float] | None = None  # (sender, received at)
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
         self.watchdog = Watchdog(cfg, self.ring, self.message,
@@ -264,16 +280,89 @@ class Bot:
                 sleep_checked(self.cfg["fast_check_interval_sec"] if fast
                               else self.cfg["check_interval_sec"])
 
+    # -- party invites (relay) ----------------------------------------------
     def handle_relay(self) -> None:
-        """Messages from the other bots in the room. Accepting the invite in
-        the friend list is not automated yet: for now it is only logged."""
+        """Messages from the other bots in the room. A party invite is
+        accepted in the lobby; one received in a match waits for the lobby."""
         if not self.relay:
             return
         for msg in self.relay.poll():
             if msg.get("type") == "invite":
-                to = msg.get("to") or []
-                log(f"Relay: party invite from [bold]{msg.get('from', '?')}[/]"
-                    + (f" to {', '.join(to)}" if to else ""), "action")
+                self.on_invite_message(msg)
+        if not self.pending_invite:
+            return
+        sender, received = self.pending_invite
+        if time.time() - received > self.cfg["relay_invite_pending_sec"]:
+            log(f"Party: invite from [bold]{sender}[/] expired before the lobby.", "warn")
+            self.pending_invite = None
+            return
+        if self.state not in LOBBY_STATES:
+            return
+        self.pending_invite = None
+        if self.party.accept(sender, self.cfg["relay_accept_timeout_sec"]):
+            self.last_party_check = 0.0  # read the new party before READY
+
+    def on_invite_message(self, msg: dict) -> None:
+        sender = str(msg.get("from") or "")
+        to = [str(t) for t in msg.get("to") or []]
+        own = self.cfg.get("relay_own_name", "")
+        thr = self.cfg["name_match_threshold"]
+        log(f"Relay: party invite from [bold]{sender or '?'}[/]"
+            + (f" to {', '.join(to)}" if to else ""), "action")
+        if not sender:
+            return
+        if own and name_matches(own, sender, thr):
+            return  # another bot with this name
+        if own and to and not any(name_matches(own, t, thr) for t in to):
+            log("Party: the invite is not for this bot.", "info")
+            return
+        # Both bots were alone and invited each other: only the bot with the
+        # greater name accepts, so they end up in one party.
+        if (own and time.time() - self.last_invite_sent < 2 * self.cfg["relay_invite_wait_sec"]
+                and normalize(own) < normalize(sender)):
+            log(f"Party: both invited each other; [bold]{sender}[/] accepts ours.", "info")
+            return
+        self.pending_invite = (sender, time.time())
+
+    def ready_allowed(self) -> bool:
+        """Party check before READY (relay on). Alone with known teammates:
+        invite them, tell the room and hold READY while they join."""
+        now = time.time()
+        if not self.relay:
+            return True
+        if now < self.hold_ready_until or self.pending_invite:
+            return False
+        if now - self.last_party_check < self.cfg["relay_party_check_sec"]:
+            return True
+        self.last_party_check = now
+        info = self.party.read_party()
+        if not info.ok:
+            log("Party: party list not readable; clicking READY anyway.", "warn")
+            return True
+        changed = False
+        if info.own and info.own != self.cfg.get("relay_own_name"):
+            self.cfg["relay_own_name"] = info.own
+            changed = True
+        if info.others and info.others != self.cfg.get("relay_party_members"):
+            self.cfg["relay_party_members"] = info.others
+            log(f"Party: members saved: {', '.join(info.others)}", "info")
+            changed = True
+        if changed:
+            save_config(self.cfg)
+        if info.others:
+            return True
+        known = self.cfg.get("relay_party_members") or []
+        if not known:
+            log("Party: alone and no earlier party members known.", "warn")
+            return True
+        log(f"Party: alone - inviting {', '.join(known)}", "action")
+        invited = self.party.invite(known)
+        self.last_invite_sent = time.time()
+        self.last_party_check = 0.0  # check again once the hold is over
+        if invited:
+            self.relay.send_invite(info.own, invited)
+        self.hold_ready_until = time.time() + self.cfg["relay_invite_wait_sec"]
+        return False
 
     def step(self, frame: Image.Image | None) -> bool:
         """One check. Returns True when the fast in-match interval applies."""
@@ -302,7 +391,8 @@ class Bot:
         self.set_state(det.state, frame, det.debug)
 
         if det.state == State.LOBBY_NOT_READY:
-            if time.time() - self.last_ready_click >= self.cfg["ready_click_cooldown_sec"]:
+            if (time.time() - self.last_ready_click >= self.cfg["ready_click_cooldown_sec"]
+                    and self.ready_allowed()):
                 log("Clicking READY", "action")
                 self.dbg.save(frame, "click_ready", det.debug + [f"click {det.ready_click}"])
                 self.win.click(*det.ready_click)
@@ -543,6 +633,7 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
     # OCR text can hold characters the console code page cannot print.
     sys.stdout.reconfigure(errors="replace")
     vision = Vision(OcrReader())
+    social = SocialReader(vision)
     tracker = make_tracker(cfg, target) if target else None
     now = 0.0
     for path in collect_images(paths):
@@ -578,6 +669,13 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
         lines = vision.menu_lines(frame)
         print("    menu open:", vision.menu_open(frame, lines),
               "| Return to lobby:", bool(find_line(lines, "Return to lobby")))
+        if find_line(lines, "Social", 0.85) or find_line(lines, "Party members", 0.85):
+            slines = social.lines(frame)
+            party = social.read_party(frame, slines, cfg["name_match_threshold"])
+            if party.ok:
+                print(f"    party: {party.count} | own: {party.own!r} | others: {party.others}")
+            for row in social.rows(frame, slines):
+                print(f"    social row: {row.text!r} | {row.status_text!r}")
         now += cfg["check_interval_sec"]
 
 
