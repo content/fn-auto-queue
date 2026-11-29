@@ -20,7 +20,7 @@ class DebugRecorder:
                  ring_size: int = 15) -> None:
         self.enabled = enabled
         self.max_files = max_files
-        self.count = 0
+        self.written: deque[str] = deque()
         self.ring: deque[tuple[float, Image.Image, list[str]]] = deque(maxlen=ring_size)
         self.last_by_tag: dict[str, float] = {}
         self.dir = base_dir / time.strftime("%Y%m%d_%H%M%S")
@@ -28,12 +28,16 @@ class DebugRecorder:
             self.dir.mkdir(parents=True, exist_ok=True)
 
     def _write(self, ts: float, frame: Image.Image, tag: str, info: list[str]) -> None:
-        if self.count >= self.max_files:
-            return
+        # Rotate: once the cap is reached, drop the oldest frames so the
+        # latest matches are always on disk.
+        while len(self.written) >= self.max_files:
+            old = self.written.popleft()
+            for ext in (".png", ".txt"):
+                (self.dir / f"{old}{ext}").unlink(missing_ok=True)
         stem = time.strftime("%H%M%S", time.localtime(ts)) + f"_{int(ts * 1000) % 1000:03d}_{tag}"
         frame.save(self.dir / f"{stem}.png")
         (self.dir / f"{stem}.txt").write_text("\n".join(info), encoding="utf-8")
-        self.count += 1
+        self.written.append(stem)
 
     def save(self, frame: Image.Image | None, tag: str, info: list[str],
              min_interval: float = 0.0) -> None:
