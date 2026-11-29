@@ -56,6 +56,25 @@ def ask_target(prev: str) -> str:
     return name
 
 
+def ask_room(prev: str, generate) -> str:
+    """Relay room ID. "new" generates a random one, "-" turns the relay off.
+    `generate` returns a fresh room ID."""
+    hint = "[grey70](new = generate, - = no room)[/]"
+    if prev:
+        console.print(f"[grey70]Previous room:[/] [bold bright_magenta]{prev}[/]")
+        answer = Prompt.ask(f"[bold cyan]Press Enter to keep it, or type a new room ID[/] {hint}",
+                            default="", show_default=False).strip()
+        answer = answer or prev
+    else:
+        answer = Prompt.ask(f"[bold cyan]Room ID for party invites (Enter = no room)[/] {hint}",
+                            default="", show_default=False).strip()
+    if answer.lower() == "new":
+        answer = generate()
+        console.print(f"[grey70]New room:[/] [bold bright_magenta]{answer}[/] "
+                      "[grey70](enter this on the other bots)[/]")
+    return "" if answer == "-" else answer
+
+
 def info_panel(rows: list[tuple[str, str]]) -> None:
     t = Table.grid(padding=(0, 2))
     t.add_column(style="bold bright_cyan", justify="right")

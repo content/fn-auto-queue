@@ -214,6 +214,9 @@ Replay a run offline:
 | `telegram_phone` | – | Phone number of the caller account, for example `+36301234567`; asked at login when empty |
 | `telegram_callee` | – | `@username` of the account that gets the message and the call |
 | `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
+| `relay_room` | – | Party invite room (see [Party invite relay](#party-invite-relay)); asked at every start |
+| `relay_server` | `https://ntfy.sh` | ntfy server that carries the room messages |
+| `relay_max_age_sec` | 120 | Ignore room messages older than this |
 
 ## Crash restart
 
@@ -291,6 +294,33 @@ Setup:
 
 `telegram.session` gives full access to the caller account. It is in `.gitignore`;
 never share it. Delete it to log out.
+
+## Party invite relay
+
+Bots that run on different PCs can message each other through a shared **room**. The
+party leader's bot invites the others from the friend list, then posts an `invite`
+message to the room with the leader's name. The other bots find that name in their
+friend list and join the party.
+
+The messages go through [ntfy.sh](https://ntfy.sh), a free public pub/sub service. It
+needs no account and no own server. Only the room needs to be set:
+
+- At every start the bot asks for the room ID, like the target. Press Enter to keep the
+  saved one, type `new` to generate a random one, or `-` to turn the relay off.
+- Enter the **same room ID** on every bot.
+- Anyone who knows the room ID can read and post in the room. Use a long random ID
+  (`new`), not a simple word.
+
+Test it on two PCs (or in two consoles) with the same room:
+
+```powershell
+.\.venv\Scripts\python.exe auto_queue.py --relay-test          # listen
+.\.venv\Scripts\python.exe auto_queue.py --relay-test Tigi     # send an invite from "Tigi", then listen
+```
+
+Status: the room connection, sending and receiving work. Sending the invites from the
+friend list and accepting them are not automated yet. For now the bot only logs the
+invites it receives.
 
 ## Testing detection on screenshots
 
