@@ -21,6 +21,7 @@ from PIL import Image
 
 from fnq import ui
 from fnq.debug import DebugRecorder
+from fnq.notify import TelegramCaller, make_caller
 from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
 from fnq.vision import HAMBURGER, LOBBY_STATES, Detection, State, Vision
@@ -29,6 +30,7 @@ from fnq.window import GameWindow
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
 DEBUG_DIR = ROOT / "debug"
+TELEGRAM_SESSION = ROOT / "telegram.session"  # login of the caller account: keep private
 DEFAULT_CONFIG = {
     "target_player": "",
     # Time between checks outside the fast in-match loop.
@@ -63,6 +65,14 @@ DEFAULT_CONFIG = {
     "move_window_to_origin": True,
     # Save screenshots of important events into debug/<run>/.
     "debug_screenshots": True,
+    # Telegram alerts: a second account (the caller) messages and rings the
+    # callee. api_id / api_hash come from https://my.telegram.org.
+    "telegram_enabled": False,
+    "telegram_api_id": 0,
+    "telegram_api_hash": "",
+    "telegram_phone": "",  # caller account, e.g. "+36301234567"; asked at login when empty
+    "telegram_callee": "",  # @username of the account to ring
+    "telegram_ring_seconds": 45,  # hang up an unanswered call after this long
 }
 STOP_KEY = 0x77  # VK_F8
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
@@ -124,6 +134,7 @@ class Bot:
         self.warned_size = False
         self.prepared_hwnd = None
         self.status: ui.StatusBar | None = None
+        self.caller: TelegramCaller | None = None  # Telegram alerts, None when off
         self.reset_bus_gate()
 
     def reset_bus_gate(self) -> None:
@@ -374,6 +385,7 @@ def run(cfg: dict) -> None:
     cfg["target_player"] = target
     save_config(cfg)
     bot = Bot(cfg, target)
+    bot.caller = make_caller(cfg, TELEGRAM_SESSION)
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
         ("OCR language", bot.ocr.language),
@@ -382,9 +394,29 @@ def run(cfg: dict) -> None:
         ("Target eliminated", "leave" if cfg["leave_when_target_dead"]
                               else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
+        ("Telegram", f"calls {cfg['telegram_callee']}" if bot.caller else "off"),
         ("Stop", "F8 or Ctrl+C"),
     ])
-    bot.run()
+    try:
+        bot.run()
+    finally:
+        if bot.caller:
+            bot.caller.stop()
+
+
+def telegram_test(cfg: dict, text: str) -> None:
+    """Log in (asks for the code on the first run), then message and ring once."""
+    if not cfg.get("telegram_enabled"):
+        log("Set telegram_enabled to true in config.json first.", "warn")
+        return
+    caller = make_caller(cfg, TELEGRAM_SESSION)
+    if not caller:
+        return
+    try:
+        caller.ring(text).result()
+        log("Telegram test done.", "ok")
+    finally:
+        caller.stop()
 
 
 # -- offline test -------------------------------------------------------------
@@ -440,11 +472,19 @@ def main() -> None:
     ap.add_argument("--test", nargs="+", metavar="PATH", help="test detection on images or a debug folder")
     ap.add_argument("--region", help="x,y,w,h: game client area inside the image")
     ap.add_argument("--target", help="target name for --test (simulates the tracker)")
+    ap.add_argument("--telegram-test", nargs="?", const="fn-auto-queue: Telegram test call.",
+                    metavar="TEXT", help="log in to Telegram, send TEXT and ring once")
     args = ap.parse_args()
 
     cfg = load_config()
     if args.test:
         test_images(args.test, args.region, args.target, cfg)
+        return
+    if args.telegram_test is not None:
+        try:
+            telegram_test(cfg, args.telegram_test)
+        except KeyboardInterrupt:
+            log("Stopped.", "info")
         return
     try:
         run(cfg)

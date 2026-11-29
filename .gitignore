@@ -15,3 +15,7 @@ config.json
 
 # Debug screenshots
 debug/
+
+# Telegram login of the caller account (full account access)
+*.session
+*.session-journal

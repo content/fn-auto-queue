@@ -193,6 +193,41 @@ Replay a run offline:
 | `ready_click_cooldown_sec` | 4.0 | Minimum time between READY clicks |
 | `skip_press_cooldown_sec` | 1.5 | Minimum time between SPACE rounds on the placement screen |
 | `move_window_to_origin` | true | Move the game window to the top-left corner of the screen (0, 0) when it is found |
+| `telegram_enabled` | false | Turn Telegram alerts on (see [Telegram alerts](#telegram-alerts)) |
+| `telegram_api_id` | 0 | API id of the caller account, from https://my.telegram.org |
+| `telegram_api_hash` | – | API hash of the caller account, from the same page |
+| `telegram_phone` | – | Phone number of the caller account, for example `+36301234567`; asked at login when empty |
+| `telegram_callee` | – | `@username` of the account that gets the message and the call |
+| `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
+
+## Telegram alerts
+
+The bot can send a Telegram message with the reason and then ring a Telegram account.
+This needs a **second Telegram account** (the *caller*), because an account cannot call
+itself. The call has no sound: it only makes the phone ring, and the message explains why.
+When the bot sends these alerts is not wired up yet; only the login and the call are
+in place.
+
+Setup:
+
+1. Log in to https://my.telegram.org with the caller account, open *API development
+   tools* and create an app. Copy `api_id` and `api_hash`.
+2. In `config.json` set `telegram_enabled` to `true`, fill in `telegram_api_id`,
+   `telegram_api_hash`, `telegram_phone` (caller) and `telegram_callee` (`@username`
+   of your own account).
+3. Run the test once:
+
+   ```powershell
+   .\.venv\Scripts\python.exe auto_queue.py --telegram-test
+   ```
+
+   On the first run Telegram sends a login code to the caller account. Type it into the
+   console (and the two-step verification password, if the account has one). The login
+   is saved in `telegram.session`, so later starts need no input. You get a test
+   message and a call.
+
+`telegram.session` gives full access to the caller account. It is in `.gitignore`;
+never share it. Delete it to log out.
 
 ## Testing detection on screenshots
 
