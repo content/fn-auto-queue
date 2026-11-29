@@ -23,6 +23,7 @@ from fnq import ui
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
 from fnq.restart import GameRestarter
+from fnq.watchdog import Watchdog
 from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
 from fnq.vision import HAMBURGER, LOBBY_STATES, Detection, State, Vision
@@ -82,6 +83,16 @@ DEFAULT_CONFIG = {
     "restart_max_per_30min": 3,  # then give up and ring
     "restart_window_timeout_sec": 180.0,  # launch -> game window
     "restart_lobby_timeout_sec": 180.0,  # game window -> lobby
+    # Watchdog: ring (with a screenshot) when the bot or the target stops queueing.
+    "alert_left_behind_count": 2,  # party went into a match without the bot, in a row
+    "alert_target_absent_count": 2,  # target not in the bot's match, in a row
+    "alert_waiting_sec": 180.0,  # lobby "Waiting for Players": target not ready
+    "alert_no_match_sec": 480.0,  # lobby time without a match
+    "alert_matchmaking_sec": 300.0,
+    "alert_match_sec": 2100.0,  # one match lasting this long: target does not leave
+    "alert_stuck_sec": 300.0,  # unknown screen / loading
+    "alert_error_dialogs": 3,  # this many error dialogs ...
+    "alert_error_window_sec": 600.0,  # ... within this window
 }
 STOP_KEY = 0x77  # VK_F8
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
@@ -146,12 +157,16 @@ class Bot:
         self.caller: TelegramCaller | None = None  # Telegram alerts, None when off
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
+        self.watchdog = Watchdog(cfg, self.ring, self.message,
+                                 watch_no_window=not cfg["auto_restart"])
         self.reset_bus_gate()
 
-    def ring(self, text: str) -> None:
-        """Telegram message and call; no-op when Telegram is off."""
+    def ring(self, text: str, image: Image.Image | None = None):
+        """Telegram message (with an optional screenshot) and call. Returns the
+        pending Future, or None when Telegram is off."""
         if self.caller:
-            self.caller.ring(text)
+            return self.caller.ring(text, image)
+        return None
 
     def message(self, text: str) -> None:
         """Telegram message only; no-op when Telegram is off."""
@@ -233,6 +248,8 @@ class Bot:
                 fast = self.step(frame)
                 if self.restarter:
                     self.restarter.update(time.time(), self.win.hwnd, self.state)
+                self.watchdog.update(time.time(), self.state, frame,
+                                     paused=bool(self.restarter and self.restarter.busy))
                 status.update(state=self.state or State.UNKNOWN,
                               target_status=self.target_status,
                               check_ms=(time.perf_counter() - t0) * 1000)
@@ -277,6 +294,7 @@ class Bot:
                 self.dbg.save(frame, "click_error_continue", det.debug + [f"click {det.continue_click}"])
                 self.win.click(*det.continue_click)
                 self.last_recap_click = time.time()
+                self.watchdog.error_dialog(self.last_recap_click)
         elif det.state == State.PLACEMENT:
             if time.time() - self.last_skip_press >= self.cfg["skip_press_cooldown_sec"]:
                 log(f"Placement screen - pressing SPACE x{det.skip_presses}", "action")
@@ -320,6 +338,7 @@ class Bot:
         if v.event == "armed":
             log(f"Target [bold bright_yellow]{self.target}[/] spotted in squad list - watching.", "ok")
             self.dbg.save(frame, "armed", info)
+            self.watchdog.target_seen()
         elif v.event == "ocr_miss_pixel_present":
             self.dbg.save(frame, "ocr_miss_pixel_present", info, min_interval=5.0)
         elif v.event == "hud_hidden":
@@ -349,6 +368,7 @@ class Bot:
         log(f"Target [bold bright_yellow]{self.target}[/] not in the squad list "
             f"{waited:.0f} s after the bus - leaving the match!", "alert")
         self.dbg.save(frame, "target_absent", debug + [f"{waited:.1f} s after the bus"])
+        self.watchdog.target_absent()
         self.leave()
 
     def leave(self) -> None:
@@ -360,7 +380,9 @@ class Bot:
             # closes do not trigger another leave.
             self.reset_bus_gate()
         else:
-            self.dbg.save(self.win.capture(), "leave_failed", [])
+            frame = self.win.capture()
+            self.dbg.save(frame, "leave_failed", [])
+            self.watchdog.leave_failed(frame)
         self.tracker.reset()
 
     def leave_match(self, timeout: float = 12.0) -> bool:
@@ -425,6 +447,17 @@ def run(cfg: dict) -> None:
     ])
     try:
         bot.run()
+    except Exception as e:
+        # Ring before the traceback ends the script (F8 / Ctrl+C never get here).
+        text = f"fn-auto-queue stopped with an error: {e!r}"
+        log(text, "alert")
+        fut = bot.ring(text[:900], bot.win.capture())
+        if fut:
+            try:
+                fut.result(timeout=cfg["telegram_ring_seconds"] + 15)
+            except Exception:
+                pass
+        raise
     finally:
         if bot.caller:
             bot.caller.stop()

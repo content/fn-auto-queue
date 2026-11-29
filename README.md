@@ -199,6 +199,15 @@ Replay a run offline:
 | `restart_max_per_30min` | 3 | Give up (and ring) after this many restarts in 30 minutes |
 | `restart_window_timeout_sec` | 180 | Restart failed when no game window appears this long after the launch |
 | `restart_lobby_timeout_sec` | 180 | Ring when the lobby is not reached this long after the window appeared |
+| `alert_left_behind_count` | 2 | Ring when the party went into a match without the bot this many times in a row |
+| `alert_target_absent_count` | 2 | Ring when the target was not in the bot's match this many times in a row |
+| `alert_waiting_sec` | 180 | Ring when the lobby shows "Waiting for Players" this long (target not ready) |
+| `alert_no_match_sec` | 480 | Ring after this much lobby time without a match |
+| `alert_matchmaking_sec` | 300 | Ring when matchmaking runs this long |
+| `alert_match_sec` | 2100 | Ring when one match lasts this long (the target does not leave) |
+| `alert_stuck_sec` | 300 | Ring when the bot is on an unknown screen or loading this long |
+| `alert_error_dialogs` | 3 | Ring after this many error dialogs ... |
+| `alert_error_window_sec` | 600 | ... within this many seconds |
 | `telegram_enabled` | false | Turn Telegram alerts on (see [Telegram alerts](#telegram-alerts)) |
 | `telegram_api_id` | 0 | API id of the caller account, from https://my.telegram.org |
 | `telegram_api_hash` | – | API hash of the caller account, from the same page |
@@ -236,7 +245,31 @@ counts as a crash: stop the bot first (F8), or set `auto_restart` to `false`.
 The bot can send a Telegram message with the reason and then ring a Telegram account.
 This needs a **second Telegram account** (the *caller*), because an account cannot call
 itself. The call has no sound: it only makes the phone ring, and the message explains why.
-For now only the [crash restart](#crash-restart) sends alerts.
+Alerts come from the [crash restart](#crash-restart) and the [watchdog](#watchdog).
+Every call message has a screenshot of the game window.
+
+## Watchdog
+
+The target runs in another Fortnite instance, so the bot cannot see it directly. The
+watchdog infers problems on either side from what the bot sees and rings (message with
+screenshot, then a call):
+
+| Alert | When |
+|-------|------|
+| Left behind | The whole party was back in the lobby, then the lobby shows "party still in match" without the bot in it, `alert_left_behind_count` times in a row. Waiting after the bot was eliminated first does not count. |
+| Target absent | The target was not in the bot's match after the battle bus, `alert_target_absent_count` times in a row |
+| Target not ready | "Waiting for Players" for `alert_waiting_sec` |
+| No match | `alert_no_match_sec` of lobby time without a match (time while the party is still in a match is not counted) |
+| Matchmaking | Matchmaking for `alert_matchmaking_sec` |
+| Long match | One match for `alert_match_sec`: the target does not leave, or the bot does not see it |
+| Stuck | Unknown screen, plain lobby or loading for `alert_stuck_sec` (popups, logged out, update, maintenance) |
+| Leave failed | "Return to lobby" was not found when leaving |
+| Error dialogs | `alert_error_dialogs` error dialogs in `alert_error_window_sec` (network or Epic servers) |
+| Script error | The script stopped with an unexpected error (F8 / Ctrl+C do not ring) |
+
+Each alert fires once and can fire again only after the problem is gone; then a short
+"back to normal" message is sent. Interruptions under 10 seconds (flickering detection)
+do not reset the timers. The watchdog pauses while the game is being restarted.
 
 Setup:
 

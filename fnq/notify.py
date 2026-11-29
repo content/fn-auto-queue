@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import secrets
 import threading
 from concurrent.futures import Future
 from pathlib import Path
 
+from PIL import Image
 from telethon import TelegramClient, functions, types
 
 from .ui import log
@@ -60,10 +62,11 @@ class TelegramCaller:
         self._loop.call_soon_threadsafe(self._loop.stop)
 
     # -- alerts -----------------------------------------------------------
-    def ring(self, reason: str) -> Future:
-        """Send `reason` as a message, then ring the callee. Non-blocking.
-        While a call is still ringing, only the message is sent."""
-        fut = self._run(self._ring(reason))
+    def ring(self, reason: str, image: Image.Image | None = None) -> Future:
+        """Send `reason` as a message (with `image` as a photo, if given),
+        then ring the callee. Non-blocking. While a call is still ringing,
+        only the message is sent."""
+        fut = self._run(self._ring(reason, image))
         fut.add_done_callback(self._report)
         return fut
 
@@ -94,8 +97,21 @@ class TelegramCaller:
         self._peer = await self._client.get_input_entity(self.callee)
         log(f"Telegram: logged in as [bold]{me.first_name}[/], alerts go to {self.callee}.", "ok")
 
-    async def _ring(self, reason: str) -> None:
-        await self._client.send_message(self._peer, reason)
+    async def _send(self, text: str, image: Image.Image | None) -> None:
+        if image is None:
+            await self._client.send_message(self._peer, text)
+            return
+        buf = io.BytesIO()
+        image.convert("RGB").save(buf, "JPEG", quality=85)
+        buf.seek(0)
+        buf.name = "screenshot.jpg"
+        await self._client.send_file(self._peer, buf, caption=text[:1000])
+
+    async def _ring(self, reason: str, image: Image.Image | None) -> None:
+        try:
+            await self._send(reason, image)
+        except Exception as e:
+            log(f"Telegram message failed ({e!r}), ringing anyway.", "warn")
         if self._ringing:
             return
         self._ringing = True
