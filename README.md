@@ -358,8 +358,14 @@ It looks for `relay_accept_timeout_sec`, because the game invite can arrive late
 than the room message. An invite received during a match waits for the lobby (at most
 `relay_invite_pending_sec`).
 
-If two bots are alone at the same time and invite each other, only the bot with the
-alphabetically greater name accepts, so both end up in one party.
+The message carries the sender's party size. The bigger party stays together: a bot in
+a bigger party does not accept, but invites the sender back (the sender then accepts).
+With the same size (for example two bots alone, inviting each other) only the bot with
+the alphabetically greater name accepts, so both end up in one party.
+
+The receiving console logs every decision (`will accept`, `inviting them back`,
+`not for this bot`, ...). In the lobby an ESC press is sometimes lost; the bot presses
+ESC again until the Social panel shows.
 
 Check the panel parsing on a screenshot of the open Social panel:
 

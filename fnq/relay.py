@@ -18,6 +18,7 @@ Messages are JSON objects. Every message carries:
 "invite" also carries:
     from    in-game name of the party leader who sent the party invites
     to      in-game names that were invited (empty list = everyone in the room)
+    size    party size of the sender (0 = unknown)
 
 The listener runs in a background thread and reconnects on errors. Received
 messages wait in a queue until the bot loop takes them with `poll()`.
@@ -123,9 +124,10 @@ class Relay:
             log(f"Relay: sending '{type_}' failed ({e!r}).", "warn")
             return False
 
-    def send_invite(self, from_name: str, to: list[str] | None = None) -> bool:
-        """Tell the room that `from_name` sent party invites to `to`."""
-        return self.send("invite", **{"from": from_name, "to": list(to or [])})
+    def send_invite(self, from_name: str, to: list[str] | None = None, size: int = 0) -> bool:
+        """Tell the room that `from_name` (party of `size`, 0 = unknown) sent
+        party invites to `to`."""
+        return self.send("invite", **{"from": from_name, "to": list(to or []), "size": size})
 
     # -- receiving --------------------------------------------------------
     def poll(self) -> list[dict]:

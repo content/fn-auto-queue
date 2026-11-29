@@ -212,15 +212,19 @@ class PartyActions:
         cx, cy = line.center
         self.win.click(round(cx), round(cy))
 
-    def open_social(self, timeout: float = 4.0) -> bool:
-        """ESC panel open on the Social tab."""
+    def open_social(self, timeout: float = 6.0) -> bool:
+        """ESC panel open on the Social tab. In the lobby an ESC press is
+        sometimes lost, so ESC is pressed again while no panel shows up."""
         frame, lines = self._capture()
         if frame is None:
             return False
+        if find_line(lines, "Social", 0.85):
+            return True
         if not self.vision.menu_open(frame, lines):
             if not self.win.press("esc"):
                 return False
-        end = time.time() + timeout
+        esc_at = time.time()
+        end = esc_at + timeout
         tab_clicked = 0.0
         while time.time() < end:
             self.sleep(0.25)
@@ -229,9 +233,15 @@ class PartyActions:
                 return False
             if find_line(lines, "Social", 0.85):
                 return True
-            if self.vision.menu_open(frame, lines) and time.time() - tab_clicked > 1.0:
-                self._click_ref(frame, SOCIAL_TAB)
-                tab_clicked = time.time()
+            now = time.time()
+            if self.vision.menu_open(frame, lines):
+                if now - tab_clicked > 1.0:
+                    self._click_ref(frame, SOCIAL_TAB)
+                    tab_clicked = now
+            elif now - esc_at > 1.5:
+                log("Party: Social panel not open - pressing ESC again", "warn")
+                self.win.press("esc")
+                esc_at = now
         self.dbg.save(frame, "social_not_open", [f"menu OCR: {[l.text for l in lines]}"])
         return False
 
