@@ -52,6 +52,9 @@ DEFAULT_CONFIG = {
     # island players load in and out of the squad list). If the bus is never
     # seen, watching starts anyway this many seconds after the match loaded.
     "bus_gate_timeout_sec": 300.0,
+    # Leave when the target is still not read in the squad list this many
+    # seconds after the battle bus: the target can no longer join the match.
+    "target_absent_after_bus_sec": 5.0,
     "name_match_threshold": 0.75,
     "ready_click_cooldown_sec": 4.0,
     # Minimum time between SPACE rounds on the placement / XP screen.
@@ -125,6 +128,7 @@ class Bot:
 
     def reset_bus_gate(self) -> None:
         self.bus_seen = False
+        self.bus_seen_at = 0.0
         self.match_seen_at: float | None = None
 
     @property
@@ -155,6 +159,7 @@ class Bot:
         log(f"{reason[0].upper() + reason[1:]} - watching target.", "ok")
         self.dbg.save(frame, "battle_bus", info + [reason])
         self.bus_seen = True
+        self.bus_seen_at = now
         self.tracker.reset()  # forget anything seen on the pregame island
         return True
 
@@ -265,6 +270,8 @@ class Bot:
             v = self.track(frame, det.squad_lines, now)
             self.next_ocr_refresh = now + self.cfg["ocr_refresh_sec"]
             self.handle_verdict(frame, v, det.debug)
+            if not self.tracker.armed:
+                self.check_target_absent(frame, now, det.debug + v.info)
             return self.tracker.armed
         return False
 
@@ -295,13 +302,32 @@ class Bot:
             self.dbg.save(frame, v.event, info)
         if v.leave:
             log(f"Target [bold bright_yellow]{self.target}[/] LEFT - leaving the match!", "alert")
-            self.dbg.dump_ring("before_leave")
-            if self.leave_match():
-                if self.status:
-                    self.status.update(leaves=self.status.leaves + 1)
-            else:
-                self.dbg.save(self.win.capture(), "leave_failed", [])
-            self.tracker.reset()
+            self.leave()
+
+    def check_target_absent(self, frame: Image.Image, now: float, debug: list[str]) -> None:
+        """Target never read in the squad list although the bus was seen a
+        while ago: the target is not in this match and cannot join any more."""
+        waited = now - self.bus_seen_at
+        if waited < self.cfg["target_absent_after_bus_sec"]:
+            return
+        if not self.vision.own_hud_visible(frame):
+            return  # squad list may not be shown (spectating, menu open)
+        log(f"Target [bold bright_yellow]{self.target}[/] not in the squad list "
+            f"{waited:.0f} s after the bus - leaving the match!", "alert")
+        self.dbg.save(frame, "target_absent", debug + [f"{waited:.1f} s after the bus"])
+        self.leave()
+
+    def leave(self) -> None:
+        self.dbg.dump_ring("before_leave")
+        if self.leave_match():
+            if self.status:
+                self.status.update(leaves=self.status.leaves + 1)
+            # Wait for the next bus again, so the frames shown until the match
+            # closes do not trigger another leave.
+            self.reset_bus_gate()
+        else:
+            self.dbg.save(self.win.capture(), "leave_failed", [])
+        self.tracker.reset()
 
     def leave_match(self, timeout: float = 12.0) -> bool:
         """ESC -> hamburger -> Return to lobby, polling the screen instead of

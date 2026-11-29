@@ -107,6 +107,9 @@ Leave logic. Every error is designed to keep the bot in the match, not to make i
    every player has loaded in, so the tracker starts there. If the bus is never seen,
    it starts `bus_gate_timeout_sec` after the match loaded.
 1. The tracker is armed only after OCR has read the target name in this match.
+   If the target is still not read `target_absent_after_bus_sec` after the bus
+   (own health bar visible), the target is not in this match and cannot join any
+   more, so the bot leaves.
 2. When the target is read, a pixel template of the name is saved.
 3. A check counts as "missing" only when **both** checks fail:
    - OCR (up to 4 preprocessing variants merged, the last one inverted with high
@@ -183,6 +186,7 @@ Replay a run offline:
 | `missing_seconds_to_leave` | 1.5 | Minimum time the target must be missing before leaving |
 | `missing_seconds_hud_only` | 4.0 | Same, when only the own health bar is the reference (duo or collapsed list) |
 | `bus_gate_timeout_sec` | 300 | Start watching this many seconds after the match loaded even if the battle bus was never seen |
+| `target_absent_after_bus_sec` | 5 | Leave when the target is still not in the squad list this many seconds after the battle bus |
 | `leave_when_target_dead` | true | Target eliminated (red name, reboot timer) but still in the match: `true` leaves, `false` stays until the target's row disappears (the target left) |
 | `debug_screenshots` | true | Save debug screenshots into `debug/` |
 | `name_match_threshold` | 0.75 | Fuzzy name match score (0–1) |
