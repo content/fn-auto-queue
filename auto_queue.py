@@ -23,7 +23,7 @@ from fnq import ui
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
 from fnq.party import PartyActions, SocialReader, name_matches
-from fnq.relay import Relay, make_relay, new_room_id
+from fnq.relay import Relay, make_relay
 from fnq.restart import GameRestarter
 from fnq.watchdog import Watchdog
 from fnq.ocr import OcrReader, find_line, normalize
@@ -95,9 +95,9 @@ DEFAULT_CONFIG = {
     "alert_stuck_sec": 300.0,  # unknown screen / loading
     "alert_error_dialogs": 3,  # this many error dialogs ...
     "alert_error_window_sec": 600.0,  # ... within this window
-    # Party invite relay: bots in the same room message each other through a
-    # public ntfy server (no account needed). The room is asked at startup.
-    "relay_room": "",
+    # Party invite relay: bots that follow the same target message each other
+    # through a public ntfy server (no account needed). The room is the target name.
+    "relay_enabled": True,
     "relay_server": "https://ntfy.sh",
     "relay_max_age_sec": 120.0,  # drop messages older than this
     # Party invites (relay on): before READY the bot opens the Social panel. If
@@ -543,12 +543,10 @@ def run(cfg: dict) -> None:
     ui.banner()
     target = ui.ask_target(cfg.get("target_player", "").strip())
     cfg["target_player"] = target
-    room = ui.ask_room(cfg.get("relay_room", "").strip(), new_room_id)
-    cfg["relay_room"] = room
     save_config(cfg)
     bot = Bot(cfg, target)
     bot.caller = make_caller(cfg, TELEGRAM_SESSION)
-    bot.relay = make_relay(cfg, room)
+    bot.relay = make_relay(cfg, target)
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
         ("OCR language", bot.ocr.language),
@@ -558,7 +556,7 @@ def run(cfg: dict) -> None:
                               else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
         ("Telegram", f"calls {cfg['telegram_callee']}" if bot.caller else "off"),
-        ("Relay room", room or "off"),
+        ("Invite relay", f"room of {target}" if bot.relay else "off"),
         ("Auto restart", f"on (window gone {cfg['restart_after_missing_sec']:g} s, "
                          f"max {cfg['restart_max_per_30min']} / 30 min)"
                          if cfg["auto_restart"] else "off"),
@@ -600,14 +598,15 @@ def telegram_test(cfg: dict, text: str) -> None:
 
 
 def relay_test(cfg: dict, from_name: str) -> None:
-    """Join the room (asked like at startup), optionally send an invite, then
-    print every message from the other bots until F8 / Ctrl+C."""
-    room = ui.ask_room(cfg.get("relay_room", "").strip(), new_room_id)
-    if not room:
-        return
-    cfg["relay_room"] = room
+    """Join the target's room (target asked like at startup), optionally send
+    an invite, then print every message from the other bots until F8 / Ctrl+C."""
+    target = ui.ask_target(cfg.get("target_player", "").strip())
+    cfg["target_player"] = target
     save_config(cfg)
-    relay = make_relay(cfg, room)
+    relay = make_relay(cfg, target)
+    if not relay:
+        log("Set relay_enabled to true in config.json first.", "warn")
+        return
     try:
         sleep_checked(2.0)  # let the listener connect
         if from_name and relay.send_invite(from_name):
@@ -687,7 +686,7 @@ def main() -> None:
     ap.add_argument("--telegram-test", nargs="?", const="fn-auto-queue: Telegram test call.",
                     metavar="TEXT", help="log in to Telegram, send TEXT and ring once")
     ap.add_argument("--relay-test", nargs="?", const="", metavar="FROM",
-                    help="join the saved relay room and print messages; with FROM, "
+                    help="join the target's relay room and print messages; with FROM, "
                          "also send an invite from that name")
     args = ap.parse_args()
 

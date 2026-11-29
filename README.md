@@ -214,7 +214,7 @@ Replay a run offline:
 | `telegram_phone` | – | Phone number of the caller account, for example `+36301234567`; asked at login when empty |
 | `telegram_callee` | – | `@username` of the account that gets the message and the call |
 | `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
-| `relay_room` | – | Party invite room (see [Party invite relay](#party-invite-relay)); asked at every start |
+| `relay_enabled` | true | Party invites between bots (see [Party invite relay](#party-invite-relay)); the room is the target name |
 | `relay_server` | `https://ntfy.sh` | ntfy server that carries the room messages |
 | `relay_max_age_sec` | 120 | Ignore room messages older than this |
 | `relay_party_members` | [] | Last seen party members without the bot; updated by the party check |
@@ -309,15 +309,14 @@ message to the room with the leader's name. The other bots find that name in the
 friend list and join the party.
 
 The messages go through [ntfy.sh](https://ntfy.sh), a free public pub/sub service. It
-needs no account and no own server. Only the room needs to be set:
+needs no account and no own server.
 
-- At every start the bot asks for the room ID, like the target. Press Enter to keep the
-  saved one, type `new` to generate a random one, or `-` to turn the relay off.
-- Enter the **same room ID** on every bot.
-- Anyone who knows the room ID can read and post in the room. Use a long random ID
-  (`new`), not a simple word.
+- The room is the **target name**: every bot that follows the same target is in the
+  same room. Case, accents and symbols do not matter (`Ivakaa` = `ivakaa`).
+- Anyone who knows the target name can read and post in the room.
+- Set `relay_enabled` to `false` to turn the relay off.
 
-Test it on two PCs (or in two consoles) with the same room:
+Test it on two PCs (or in two consoles) with the same target:
 
 ```powershell
 .\.venv\Scripts\python.exe auto_queue.py --relay-test          # listen

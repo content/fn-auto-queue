@@ -4,9 +4,10 @@ ntfy.sh is a free, public pub/sub service: a POST to https://ntfy.sh/<topic>
 publishes a message, and a streaming GET on /<topic>/json delivers every new
 message on that topic. No account, no key and no own server is needed.
 
-The room ID entered at startup is hashed into the topic name, so it never
-appears in the URL. Anyone who knows the room ID can read and send in the
-room, so use a long, random one (type "new" at the prompt to generate one).
+The room is the target player's name: every bot that follows the same target
+is in the same room. The name is normalized (case, accents and symbols do not
+matter) and hashed into the topic name, so it never appears in the URL.
+Anyone who knows the target name can read and send in the room.
 
 Messages are JSON objects. Every message carries:
     v       protocol version (1)
@@ -35,6 +36,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from .ocr import normalize
 from .ui import log
 
 PROTOCOL_VERSION = 1
@@ -65,14 +67,11 @@ def _ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def new_room_id() -> str:
-    """Random room ID that is hard to guess."""
-    return secrets.token_urlsafe(12)
-
-
 def room_topic(room: str) -> str:
-    """ntfy topic for a room: [A-Za-z0-9_-], at most 64 characters."""
-    return TOPIC_PREFIX + hashlib.sha256(room.encode("utf-8")).hexdigest()[:32]
+    """ntfy topic for a room: [A-Za-z0-9_-], at most 64 characters. The room
+    is normalized first, so "Ivakaa" and "ivakaa " share one topic."""
+    key = normalize(room) or room.strip()
+    return TOPIC_PREFIX + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
 
 
 class Relay:
@@ -192,8 +191,9 @@ class Relay:
 
 
 def make_relay(cfg: dict, room: str) -> Relay | None:
-    """Return a started relay, or None when no room is set."""
-    if not room:
+    """Return a started relay for `room` (the target name), or None when the
+    relay is off or no room is set."""
+    if not cfg.get("relay_enabled", True) or not room.strip():
         return None
     relay = Relay(str(cfg.get("relay_server", "https://ntfy.sh")), room,
                   float(cfg.get("relay_max_age_sec", 120.0)))
