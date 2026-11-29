@@ -193,6 +193,12 @@ Replay a run offline:
 | `ready_click_cooldown_sec` | 4.0 | Minimum time between READY clicks |
 | `skip_press_cooldown_sec` | 1.5 | Minimum time between SPACE rounds on the placement screen |
 | `move_window_to_origin` | true | Move the game window to the top-left corner of the screen (0, 0) when it is found |
+| `auto_restart` | true | Kill and relaunch Fortnite when it crashes (see [Crash restart](#crash-restart)) |
+| `restart_after_missing_sec` | 20 | Restart when the game window has been gone this long |
+| `restart_after_hung_sec` | 30 | Restart when the game has not responded this long |
+| `restart_max_per_30min` | 3 | Give up (and ring) after this many restarts in 30 minutes |
+| `restart_window_timeout_sec` | 180 | Restart failed when no game window appears this long after the launch |
+| `restart_lobby_timeout_sec` | 180 | Ring when the lobby is not reached this long after the window appeared |
 | `telegram_enabled` | false | Turn Telegram alerts on (see [Telegram alerts](#telegram-alerts)) |
 | `telegram_api_id` | 0 | API id of the caller account, from https://my.telegram.org |
 | `telegram_api_hash` | – | API hash of the caller account, from the same page |
@@ -200,13 +206,37 @@ Replay a run offline:
 | `telegram_callee` | – | `@username` of the account that gets the message and the call |
 | `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
 
+## Crash restart
+
+With `auto_restart` on, the bot restarts Fortnite when one of these is true:
+
+- the game window has been gone for `restart_after_missing_sec`,
+- the crash reporter dialog is open (`CrashReportClient.exe` with a visible window;
+  it also runs hidden next to a healthy game, which is ignored),
+- the game window has not answered for `restart_after_hung_sec`.
+
+Then it force-closes `CrashReportClient`, `FortniteClient-Win64-Shipping`
+(and its `_EAC_EOS` part), `FortniteLauncher` and `FortniteBootstrapper`, and starts the
+game through the Epic Games Launcher (`com.epicgames.launcher://apps/...?action=launch`).
+The Epic Games Launcher must be logged in. Once the window is back, the normal loop
+takes over and clicks READY in the lobby.
+
+Telegram alerts (when set up): a **call** when the game crashed, when the restart failed
+(no window in `restart_window_timeout_sec`, no lobby in `restart_lobby_timeout_sec`) and
+when the bot gives up after `restart_max_per_30min` restarts in 30 minutes; a **message**
+when the game is back in the lobby. After giving up, the bot tries again only once the
+game is back in the lobby.
+
+If the game is not running when the bot starts, it is launched after
+`restart_after_missing_sec` (message only, no call). Closing Fortnite by hand also
+counts as a crash: stop the bot first (F8), or set `auto_restart` to `false`.
+
 ## Telegram alerts
 
 The bot can send a Telegram message with the reason and then ring a Telegram account.
 This needs a **second Telegram account** (the *caller*), because an account cannot call
 itself. The call has no sound: it only makes the phone ring, and the message explains why.
-When the bot sends these alerts is not wired up yet; only the login and the call are
-in place.
+For now only the [crash restart](#crash-restart) sends alerts.
 
 Setup:
 

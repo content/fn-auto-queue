@@ -22,6 +22,7 @@ from PIL import Image
 from fnq import ui
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
+from fnq.restart import GameRestarter
 from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
 from fnq.vision import HAMBURGER, LOBBY_STATES, Detection, State, Vision
@@ -73,6 +74,14 @@ DEFAULT_CONFIG = {
     "telegram_phone": "",  # caller account, e.g. "+36301234567"; asked at login when empty
     "telegram_callee": "",  # @username of the account to ring
     "telegram_ring_seconds": 45,  # hang up an unanswered call after this long
+    # Kill and relaunch Fortnite when it crashes: window gone this long, crash
+    # reporter dialog open, or not responding this long.
+    "auto_restart": True,
+    "restart_after_missing_sec": 20.0,
+    "restart_after_hung_sec": 30.0,
+    "restart_max_per_30min": 3,  # then give up and ring
+    "restart_window_timeout_sec": 180.0,  # launch -> game window
+    "restart_lobby_timeout_sec": 180.0,  # game window -> lobby
 }
 STOP_KEY = 0x77  # VK_F8
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
@@ -135,7 +144,19 @@ class Bot:
         self.prepared_hwnd = None
         self.status: ui.StatusBar | None = None
         self.caller: TelegramCaller | None = None  # Telegram alerts, None when off
+        self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
+                          if cfg["auto_restart"] else None)
         self.reset_bus_gate()
+
+    def ring(self, text: str) -> None:
+        """Telegram message and call; no-op when Telegram is off."""
+        if self.caller:
+            self.caller.ring(text)
+
+    def message(self, text: str) -> None:
+        """Telegram message only; no-op when Telegram is off."""
+        if self.caller:
+            self.caller.message(text)
 
     def reset_bus_gate(self) -> None:
         self.bus_seen = False
@@ -210,6 +231,8 @@ class Bot:
                 self.prepare_window()
                 frame = self.win.capture()
                 fast = self.step(frame)
+                if self.restarter:
+                    self.restarter.update(time.time(), self.win.hwnd, self.state)
                 status.update(state=self.state or State.UNKNOWN,
                               target_status=self.target_status,
                               check_ms=(time.perf_counter() - t0) * 1000)
@@ -395,6 +418,9 @@ def run(cfg: dict) -> None:
                               else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
         ("Telegram", f"calls {cfg['telegram_callee']}" if bot.caller else "off"),
+        ("Auto restart", f"on (window gone {cfg['restart_after_missing_sec']:g} s, "
+                         f"max {cfg['restart_max_per_30min']} / 30 min)"
+                         if cfg["auto_restart"] else "off"),
         ("Stop", "F8 or Ctrl+C"),
     ])
     try:

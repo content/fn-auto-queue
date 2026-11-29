@@ -16,6 +16,8 @@ import win32con
 import win32gui
 from PIL import Image
 
+from .procs import window_process_name
+
 # Physical pixels everywhere, independent of Windows display scaling.
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -28,6 +30,7 @@ pydirectinput.FAILSAFE = True
 
 WINDOW_CLASS = "UnrealWindow"
 WINDOW_TITLE = "Fortnite"
+GAME_EXE = "FortniteClient-Win64-Shipping.exe"
 
 
 class GameWindow:
@@ -46,8 +49,11 @@ class GameWindow:
             if not win32gui.IsWindowVisible(hwnd):
                 return True
             title = win32gui.GetWindowText(hwnd)
+            # The owner check keeps out other Unreal windows with "Fortnite" in
+            # the title, such as the crash reporter dialog.
             if (self.window_title.lower() in title.lower()
-                    and win32gui.GetClassName(hwnd) == self.window_class):
+                    and win32gui.GetClassName(hwnd) == self.window_class
+                    and window_process_name(hwnd).lower() == GAME_EXE.lower()):
                 found.append(hwnd)
             return True
 
