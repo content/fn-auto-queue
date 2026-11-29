@@ -395,8 +395,11 @@ class Bot:
         """F7: invite every saved member who is not in the party now."""
         log("F7 - inviting the party", "action")
         info = self.party.read_party()
-        if info.ok:
-            self.remember_party(info)
+        if not info.ok:
+            # Without the party list the bot cannot tell who is already in.
+            log("Party: party list not readable; nobody invited. Try F7 again.", "warn")
+            return
+        self.remember_party(info)
         known = self.cfg.get("relay_party_members") or []
         if not known:
             log("Party: no saved party members yet. Play once together, or set "
