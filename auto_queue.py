@@ -183,9 +183,7 @@ class Bot:
         self.last_party_check = 0.0
         self.hold_ready_until = 0.0
         self.last_invite_sent = 0.0
-        self.party_size = 0  # from the last party check, 0 = unknown
-        # (sender, sender's party size, received at)
-        self.pending_invite: tuple[str, int, float] | None = None
+        self.pending_invite: tuple[str, float] | None = None  # (sender, received at)
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
         self.watchdog = Watchdog(cfg, self.ring, self.message,
@@ -302,7 +300,7 @@ class Bot:
                 self.on_invite_message(msg)
         if not self.pending_invite:
             return
-        sender, size, received = self.pending_invite
+        sender, received = self.pending_invite
         if time.time() - received > self.cfg["relay_invite_pending_sec"]:
             log(f"Party: invite from [bold]{sender}[/] expired before the lobby.", "warn")
             self.pending_invite = None
@@ -310,41 +308,21 @@ class Bot:
         if self.state not in LOBBY_STATES:
             return
         self.pending_invite = None
-        self.answer_invite(sender, size)
+        self.answer_invite(sender)
 
-    def answer_invite(self, sender: str, size: int) -> None:
-        """Decide on a fresh read of the own party, never on an old size: the
-        bigger party stays together. A bot in a bigger party does not leave
-        it but invites the sender back (the sender then accepts, its party
-        being smaller). Same size (for example both alone, inviting each
-        other): only the bot with the greater name accepts. Unknown sender
-        size (0): accept."""
+    def answer_invite(self, sender: str) -> None:
+        """Always accept the invite, unless the sender is already in the
+        party (checked on a fresh read of the party list)."""
         info = self.party.read_party()
-        if not info.ok:
-            log("Party: own party not readable; accepting the invite.", "warn")
-        else:
+        if info.ok:
             self.remember_party(info)
             thr = self.cfg["name_match_threshold"]
             if any(name_matches(sender, o, thr) for o in info.others):
                 log(f"Party: [bold]{sender}[/] is already in the party.", "ok")
                 return
-            own, mine = info.own, info.count
-            if size and size < mine:
-                log(f"Party: own party ({mine}) is bigger than {sender}'s ({size}) - "
-                    "inviting them back instead.", "info")
-                self.send_invites(own, [sender])
-                return
-            if size and size == mine and own and normalize(own) < normalize(sender):
-                log(f"Party: same party size ({mine}); [bold]{sender}[/] accepts ours.", "info")
-                # No own invite sent lately: send one, so the sender has one to accept.
-                if time.time() - self.last_invite_sent > 2 * self.cfg["relay_invite_wait_sec"]:
-                    self.send_invites(own, [sender])
-                return
-        log(f"Party: accepting the invite from [bold]{sender}[/]"
-            + (f" (party {size} vs own {info.count})" if info.ok else ""), "info")
+        log(f"Party: accepting the invite from [bold]{sender}[/]", "info")
         if self.party.accept(sender, self.cfg["relay_accept_timeout_sec"]):
             self.last_party_check = 0.0  # read the new party before READY
-            self.party_size = 0
 
     def on_invite_message(self, msg: dict) -> None:
         sender = str(msg.get("from") or "")
@@ -360,9 +338,8 @@ class Bot:
         if own and to and not any(name_matches(own, t, thr) for t in to):
             log("Party: the invite is not for this bot.", "info")
             return
-        # Accept or invite back is decided in the lobby, on a fresh party read.
-        log(f"Party: answering the invite from [bold]{sender}[/] in the lobby.", "info")
-        self.pending_invite = (sender, int(msg.get("size") or 0), time.time())
+        log(f"Party: will accept the invite from [bold]{sender}[/] in the lobby.", "info")
+        self.pending_invite = (sender, time.time())
 
     def ready_allowed(self) -> bool:
         """Party check before READY (relay on). Alone with known teammates:
@@ -397,7 +374,6 @@ class Bot:
         party than the saved one only adds names, so a member who is missing
         for a moment (crash, left for a game) is not forgotten."""
         thr = self.cfg["name_match_threshold"]
-        self.party_size = info.count
         saved = list(self.cfg.get("relay_party_members") or [])
         if len(info.others) >= len(saved):
             members = list(info.others)
@@ -420,8 +396,7 @@ class Bot:
         invited = self.party.invite(names)
         self.last_invite_sent = time.time()
         if invited and self.relay:
-            self.relay.send_invite(own or self.cfg.get("relay_own_name", ""), invited,
-                                   self.party_size)
+            self.relay.send_invite(own or self.cfg.get("relay_own_name", ""), invited)
         return invited
 
     def manual_invite(self) -> None:
