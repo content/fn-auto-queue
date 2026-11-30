@@ -87,7 +87,8 @@ plus a pixel colour check:
 |-------|-----------|--------|
 | No window | Fortnite window not found or minimized | wait |
 | Lobby (any) | OCR finds at least 2 of `SHOP`, `LOCKER`, `QUESTS`, ... in the top bar | – |
-| Lobby, not ready | lobby + `READY` in the left panel + yellow button pixel | click READY |
+| Lobby, not ready | lobby + `READY` in the left panel + yellow button pixel | click the PLAY tab, check the screen again, then click READY |
+| Lobby, other | lobby top bar, but none of the lobby states below (another tab, e.g. V-bucks or Shop) | click the PLAY tab (at most every `play_tab_cooldown_sec`) |
 | Lobby, party in match | lobby + `WATCH` button (party members still in a match) | **no click** |
 | Lobby, waiting for party | lobby + `CANCEL` + `Waiting for Players`, cream button pixel | wait |
 | Lobby, matchmaking | lobby + `CANCEL` (for example with `Finding Server`), cream button pixel | wait |
@@ -216,7 +217,10 @@ Replay a run offline:
 | `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
 | `relay_enabled` | true | Party invites between bots (see [Party invite relay](#party-invite-relay)); the room is the target name |
 | `relay_server` | `https://ntfy.sh` | ntfy server that carries the room messages |
-| `relay_max_age_sec` | 120 | Ignore room messages older than this |
+| `relay_max_age_sec` | 120 | Ignore room messages older than this (measured on the ntfy server clock) |
+| `relay_secret` | "" | Shared secret, the same on every bot (empty = off): hides the room and signs every message |
+| `relay_invite_retries` | 1 | Invite a member again this often after it replied "not accepted" |
+| `play_tab_cooldown_sec` | 10 | Lobby without the party view: minimum time between PLAY tab clicks |
 | `relay_party_members` | [] | Last seen party members without the bot; updated by the party check |
 | `relay_own_name` | – | Own name as read from the party list; updated by the party check |
 | `relay_party_check_sec` | 60 | Minimum time between party checks before READY |
@@ -313,8 +317,22 @@ needs no account and no own server.
 
 - The room is the **target name**: every bot that follows the same target is in the
   same room. Case, accents and symbols do not matter (`Ivakaa` = `ivakaa`).
-- Anyone who knows the target name can read and post in the room.
+- Without `relay_secret`, anyone who knows the target name can read and post in the
+  room. Set the same `relay_secret` on every bot to close the room: the secret is
+  mixed into the room name, and every message is signed (HMAC-SHA256). Messages
+  without a valid signature are dropped. Bots with different secrets do not see
+  each other.
+- Message age is measured on the ntfy server clock, so a wrong clock on one PC does
+  not drop fresh messages.
 - Set `relay_enabled` to `false` to turn the relay off.
+
+Message types:
+
+| Type | Sent when | Effect on the other bots |
+|------|-----------|--------------------------|
+| `invite` | the bot sent party invites | the invited bots accept in the lobby |
+| `invite_reply` | an invited bot accepted (or is already in the party), or could not accept | the inviting bot stops holding READY once every invite is answered; after a "not accepted" reply it invites that member again (`relay_invite_retries`) |
+| `status` | the bot starts sitting out ("Are you still here?" answered NOT YET, or "Sitting Out" under its own name in the party list), starts a game restart, or is back (READY clicked, queueing, restart done) | logged in the console |
 
 Test it on two PCs (or in two consoles) with the same target:
 
@@ -349,7 +367,8 @@ the bot:
 2. repeats this for every member (members without the button, for example offline,
    are skipped),
 3. closes the panel and posts `invite` with its own name and the invited names,
-4. waits `relay_invite_wait_sec` without READY, then checks the party again.
+4. waits without READY until every invited bot replied (`invite_reply`), at most
+   `relay_invite_wait_sec`, then checks the party again.
 
 **Receiving an invite.** A bot whose name is in the message (or every bot when the
 list is empty) opens the Social panel in the lobby, finds the sender's row under

@@ -99,7 +99,10 @@ DEFAULT_CONFIG = {
     # through a public ntfy server (no account needed). The room is the target name.
     "relay_enabled": True,
     "relay_server": "https://ntfy.sh",
-    "relay_max_age_sec": 120.0,  # drop messages older than this
+    "relay_max_age_sec": 120.0,  # drop messages older than this (ntfy server clock)
+    # Shared secret, the same on every bot of the room (empty = off). Hides the
+    # room from anyone who only knows the target name and signs every message.
+    "relay_secret": "",
     # Party invites (relay on): before READY the bot opens the Social panel. If
     # it is alone, it invites the last known party members from the friend
     # list and tells the room. Bots that get the message accept the invite.
@@ -109,6 +112,10 @@ DEFAULT_CONFIG = {
     "relay_invite_wait_sec": 60.0,  # no READY this long after sending invites
     "relay_accept_timeout_sec": 20.0,  # look this long for the received invite
     "relay_invite_pending_sec": 300.0,  # an invite received in a match waits this long for the lobby
+    "relay_invite_retries": 1,  # invite a member again this often after a failed reply
+    # Lobby without READY / party panel (another tab, e.g. V-bucks): click the
+    # PLAY tab at most this often.
+    "play_tab_cooldown_sec": 10.0,
 }
 STOP_KEY = 0x77  # VK_F8
 INVITE_KEY = 0x76  # VK_F7: invite the saved party members now
@@ -183,7 +190,13 @@ class Bot:
         self.last_party_check = 0.0
         self.hold_ready_until = 0.0
         self.last_invite_sent = 0.0
-        self.pending_invite: tuple[str, float] | None = None  # (sender, received at)
+        self.pending_invite: tuple[str, float, str] | None = None  # (sender, received at, invite id)
+        # Invites this bot sent and still waits a reply for: invite ids,
+        # names without a reply, retries left.
+        self.invite_round: dict | None = None
+        self.sitting_out = False  # reported "sitting_out" to the room
+        self.restart_busy = False  # reported "restarting" to the room
+        self.last_play_click = 0.0
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
         self.watchdog = Watchdog(cfg, self.ring, self.message,
@@ -281,6 +294,7 @@ class Bot:
                 self.handle_relay()
                 if self.restarter:
                     self.restarter.update(time.time(), self.win.hwnd, self.state)
+                    self.report_restart()
                 self.watchdog.update(time.time(), self.state, frame,
                                      paused=bool(self.restarter and self.restarter.busy))
                 status.update(state=self.state or State.UNKNOWN,
@@ -296,33 +310,120 @@ class Bot:
         if not self.relay:
             return
         for msg in self.relay.poll():
-            if msg.get("type") == "invite":
+            kind = msg.get("type")
+            if kind == "invite":
                 self.on_invite_message(msg)
+            elif kind == "invite_reply":
+                self.on_invite_reply(msg)
+            elif kind == "status":
+                self.on_status(msg)
         if not self.pending_invite:
             return
-        sender, received = self.pending_invite
+        sender, received, invite_id = self.pending_invite
         if time.time() - received > self.cfg["relay_invite_pending_sec"]:
             log(f"Party: invite from [bold]{sender}[/] expired before the lobby.", "warn")
             self.pending_invite = None
+            self.reply_invite(invite_id, False, "expired before the lobby")
             return
         if self.state not in LOBBY_STATES:
             return
         self.pending_invite = None
-        self.answer_invite(sender)
+        self.answer_invite(sender, invite_id)
 
-    def answer_invite(self, sender: str) -> None:
+    def own_name(self) -> str:
+        return str(self.cfg.get("relay_own_name") or "")
+
+    def reply_invite(self, invite_id: str, ok: bool, reason: str = "") -> None:
+        """Tell the inviting bot the result (old senders send no invite id)."""
+        if self.relay and invite_id:
+            self.relay.send_reply(invite_id, self.own_name(), ok, reason)
+
+    def answer_invite(self, sender: str, invite_id: str = "") -> None:
         """Always accept the invite, unless the sender is already in the
-        party (checked on a fresh read of the party list)."""
+        party (checked on a fresh read of the party list). The sender gets
+        the result as a reply."""
         info = self.party.read_party()
         if info.ok:
             self.remember_party(info)
             thr = self.cfg["name_match_threshold"]
             if any(name_matches(sender, o, thr) for o in info.others):
                 log(f"Party: [bold]{sender}[/] is already in the party.", "ok")
+                self.reply_invite(invite_id, True, "already in the party")
                 return
         log(f"Party: accepting the invite from [bold]{sender}[/]", "info")
         if self.party.accept(sender, self.cfg["relay_accept_timeout_sec"]):
             self.last_party_check = 0.0  # read the new party before READY
+            self.reply_invite(invite_id, True)
+        else:
+            self.reply_invite(invite_id, False, "invite not found or not accepted")
+
+    def on_invite_reply(self, msg: dict) -> None:
+        """Reply to an invite of this bot. Accepted by everyone: stop holding
+        READY. Not accepted: invite that member again while retries are left."""
+        rnd = self.invite_round
+        name = str(msg.get("from") or "?")
+        if not rnd or msg.get("re") not in rnd["ids"]:
+            return  # reply to another bot's invite
+        thr = min(self.cfg["name_match_threshold"], 0.6)  # names read by two OCRs
+        match = next((n for n in rnd["pending"] if name_matches(n, name, thr)), None)
+        if match is None:
+            log(f"Relay: reply from [bold]{name}[/], who was not invited.", "info")
+            return
+        rnd["pending"].remove(match)
+        if msg.get("ok"):
+            log(f"Party: [bold]{name}[/] accepted the invite.", "ok")
+        else:
+            reason = str(msg.get("reason") or "no reason")
+            log(f"Party: [bold]{name}[/] did not accept the invite ({reason}).", "warn")
+            if rnd["retries"] > 0 and self.state in LOBBY_STATES:
+                rnd["retries"] -= 1
+                log(f"Party: inviting [bold]{match}[/] again.", "action")
+                if self.party.invite([match]):
+                    # Still pending without a relay message: the READY hold
+                    # then ends by its timeout.
+                    rnd["pending"].append(match)
+                    invite_id = self.relay and self.relay.send_invite(self.own_name(), [match])
+                    if invite_id:
+                        rnd["ids"].add(invite_id)
+                self.hold_ready_until = time.time() + self.cfg["relay_invite_wait_sec"]
+        if not rnd["pending"]:
+            log("Party: every invite answered - READY no longer held.", "ok")
+            self.invite_round = None
+            self.hold_ready_until = 0.0
+            self.last_party_check = 0.0  # read the new party before READY
+
+    def on_status(self, msg: dict) -> None:
+        name = str(msg.get("from") or "?")
+        event = str(msg.get("event") or "")
+        detail = str(msg.get("detail") or "")
+        text = {"sitting_out": "is sitting out", "restarting": "is restarting Fortnite",
+                "back": "is back"}.get(event, event)
+        log(f"Relay: [bold]{name}[/] {text}" + (f" ({detail})" if detail else ""),
+            "ok" if event == "back" else "warn")
+
+    def report_status(self, event: str, detail: str = "") -> None:
+        if self.relay:
+            self.relay.send_status(self.own_name(), event, detail)
+
+    def set_sitting_out(self, sitting: bool, detail: str) -> None:
+        """Tell the room once when this bot starts or stops sitting out."""
+        if sitting == self.sitting_out:
+            return
+        self.sitting_out = sitting
+        log(f"Party: {'sitting out' if sitting else 'no longer sitting out'} ({detail}).",
+            "warn" if sitting else "ok")
+        self.report_status("sitting_out" if sitting else "back", detail)
+
+    def report_restart(self) -> None:
+        """Tell the room when a game restart starts and ends."""
+        busy = bool(self.restarter and self.restarter.busy)
+        if busy == self.restart_busy:
+            return
+        self.restart_busy = busy
+        if busy:
+            self.report_status("restarting", "Fortnite crashed")
+        else:
+            self.report_status("back", "Fortnite restarted")
 
     def on_invite_message(self, msg: dict) -> None:
         sender = str(msg.get("from") or "")
@@ -339,7 +440,7 @@ class Bot:
             log("Party: the invite is not for this bot.", "info")
             return
         log(f"Party: will accept the invite from [bold]{sender}[/] in the lobby.", "info")
-        self.pending_invite = (sender, time.time())
+        self.pending_invite = (sender, time.time(), str(msg.get("id") or ""))
 
     def ready_allowed(self) -> bool:
         """Party check before READY (relay on). Alone with known teammates:
@@ -390,13 +491,19 @@ class Bot:
             changed = True
         if changed:
             save_config(self.cfg)
+        if info.sitting_out:
+            self.set_sitting_out(True, f"party list status: {info.own_status}")
 
     def send_invites(self, own: str, names: list[str]) -> list[str]:
         """Invite `names` from the friend list, then tell the room."""
         invited = self.party.invite(names)
         self.last_invite_sent = time.time()
         if invited and self.relay:
-            self.relay.send_invite(own or self.cfg.get("relay_own_name", ""), invited)
+            invite_id = self.relay.send_invite(own or self.own_name(), invited)
+            if invite_id:
+                # Replies end the READY hold early or trigger a new invite.
+                self.invite_round = {"ids": {invite_id}, "pending": list(invited),
+                                     "retries": int(self.cfg["relay_invite_retries"])}
         return invited
 
     def manual_invite(self) -> None:
@@ -450,19 +557,27 @@ class Bot:
         det = self.vision.detect(frame, self.tracker.squad_read_done)
         self.set_state(det.state, frame, det.debug)
 
+        if det.state in (State.INGAME, State.LOBBY_MATCHMAKING, State.LOBBY_WAITING):
+            self.set_sitting_out(False, "queueing with the party")
+
         if det.state == State.LOBBY_NOT_READY:
             if (time.time() - self.last_ready_click >= self.cfg["ready_click_cooldown_sec"]
                     and self.ready_allowed()):
-                log("Clicking READY", "action")
-                self.dbg.save(frame, "click_ready", det.debug + [f"click {det.ready_click}"])
-                self.win.click(*det.ready_click)
-                self.last_ready_click = time.time()
+                self.click_ready(det)
+        elif det.state == State.LOBBY_OTHER and det.play_click:
+            # Lobby, but no READY / party panel: another tab (V-bucks, shop, ...).
+            if time.time() - self.last_play_click >= self.cfg["play_tab_cooldown_sec"]:
+                log("Lobby without the party view - clicking the PLAY tab", "action")
+                self.dbg.save(frame, "click_play_tab", det.debug + [f"click {det.play_click}"])
+                self.win.click(*det.play_click)
+                self.last_play_click = time.time()
         elif det.state == State.LOBBY_STILL_HERE:
             if time.time() - self.last_ready_click >= self.cfg["ready_click_cooldown_sec"]:
                 log("'Are you still here?' - clicking NOT YET", "action")
                 self.dbg.save(frame, "click_not_yet", det.debug + [f"click {det.not_yet_click}"])
                 self.win.click(*det.not_yet_click)
                 self.last_ready_click = time.time()
+                self.set_sitting_out(True, "answered NOT YET on 'Are you still here?'")
         elif det.state == State.ERROR_DIALOG:
             if time.time() - self.last_recap_click >= self.cfg["ready_click_cooldown_sec"]:
                 log("Error dialog - clicking CONTINUE", "action")
@@ -501,6 +616,28 @@ class Bot:
                 self.check_target_absent(frame, now, det.debug + v.info)
             return self.tracker.armed
         return False
+
+    def click_ready(self, det: Detection) -> None:
+        """Click the PLAY tab first, so READY is clicked on the party view and
+        never on another tab; then READY, if the fresh frame still shows it."""
+        if det.play_click:
+            self.win.click(*det.play_click)
+            sleep_checked(0.6)
+            frame = self.win.capture()
+            if frame is None:
+                return
+            det = self.vision.detect(frame)
+            if det.state != State.LOBBY_NOT_READY:
+                log(f"After the PLAY tab: {det.state.value} - READY not clicked.", "info")
+                self.set_state(det.state, frame, det.debug)
+                return
+        else:
+            frame = self.win.capture()
+        log("Clicking READY", "action")
+        self.dbg.save(frame, "click_ready", det.debug + [f"click {det.ready_click}"])
+        self.win.click(*det.ready_click)
+        self.last_ready_click = time.time()
+        self.set_sitting_out(False, "clicked READY")
 
     def track(self, frame: Image.Image, lines, now: float) -> Verdict:
         return self.tracker.update(frame, lines, now,
@@ -616,7 +753,9 @@ def run(cfg: dict) -> None:
                               else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
         ("Telegram", f"calls {cfg['telegram_callee']}" if bot.caller else "off"),
-        ("Invite relay", f"room of {target}" if bot.relay else "off"),
+        ("Invite relay", (f"room of {target}"
+                          + (" (signed with relay_secret)" if bot.relay.secret else "")
+                          if bot.relay else "off")),
         ("Auto restart", f"on (window gone {cfg['restart_after_missing_sec']:g} s, "
                          f"max {cfg['restart_max_per_30min']} / 30 min)"
                          if cfg["auto_restart"] else "off"),
@@ -716,6 +855,8 @@ def test_images(paths: list[str], region: str | None, target: str | None, cfg: d
             print("    CLAIM click:", det.claim_click)
         if det.not_yet_click:
             print("    NOT YET click:", det.not_yet_click)
+        if det.play_click:
+            print("    PLAY tab click:", det.play_click)
         if det.state == State.INGAME:
             prompt = [l.text for l in vision.bus_prompt(frame)]
             print(f"    bus prompt: {prompt} -> "

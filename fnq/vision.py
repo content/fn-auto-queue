@@ -106,6 +106,7 @@ class Detection:
     continue_click: tuple[int, int] | None = None  # client coords of error CONTINUE
     claim_click: tuple[int, int] | None = None   # client coords of reward CLAIM / CLAIM ALL
     not_yet_click: tuple[int, int] | None = None  # client coords of "still here?" NOT YET
+    play_click: tuple[int, int] | None = None    # client coords of the lobby PLAY tab
     skip_presses: int = 0                        # SPACE presses to skip placement / XP
     squad_lines: list[OcrLine] = field(default_factory=list)
     debug: list[str] = field(default_factory=list)
@@ -189,7 +190,9 @@ class Vision:
         nav_hits = [w for w in NAV_WORDS if find_line(nav, w, threshold=0.8)]
         dbg.append(f"nav OCR: {[l.text for l in nav]} -> {nav_hits}")
         if len(nav_hits) >= NAV_MIN_WORDS:
-            return self._detect_lobby(frame, dbg)
+            det = self._detect_lobby(frame, dbg)
+            det.play_click = self._play_tab(frame, nav)
+            return det
 
         loading = self.ocr_region(frame, LOADING_TEXT)
         dbg.append(f"loading OCR: {[l.text for l in loading]}")
@@ -240,6 +243,17 @@ class Vision:
         if hud or any(len(l.norm) >= 3 for l in squad):
             return Detection(State.INGAME, squad_lines=squad, debug=dbg)
         return Detection(State.UNKNOWN, debug=dbg)
+
+    def _play_tab(self, frame: Image.Image, nav: list[OcrLine]) -> tuple[int, int]:
+        """Client coords of the PLAY tab: the OCR hit left of the other tabs,
+        else the fixed position (the selected tab's dark-on-white text is
+        not always read)."""
+        limit = PLAY_TAB[0] * 2 * frame.width / REF_W
+        hit = find_line([l for l in nav if l.x < limit], "PLAY", threshold=0.9)
+        if hit:
+            cx, cy = hit.center
+            return round(cx), round(cy)
+        return self.point(frame, PLAY_TAB)
 
     def _detect_lobby(self, frame: Image.Image, dbg: list[str]) -> Detection:
         panel = self.ocr_region(frame, LOBBY_PANEL)

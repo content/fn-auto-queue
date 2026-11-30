@@ -49,6 +49,7 @@ STATUS_MAX_DY = 26                # status line starts at most this far below it
 PARTY_HEADERS = ("Party members", "Team members")
 SECTION_ENDS = ("Leave party", "Invites", "Friends")
 INVITED_TEXT = "Invited you to their party"
+SITTING_OUT_TEXT = "Sitting Out"  # status line of a member who sits out
 INVITE_BUTTON = "Invite to party"
 ACCEPT_BUTTON = "Accept party invite"
 BUTTON_THRESHOLD = 0.85           # "Invite to party" vs "Request to join party"
@@ -120,8 +121,15 @@ class PartyInfo:
     ok: bool                       # party section was found on the panel
     count: int = 0                 # members including the bot
     own: str = ""                  # own name (first row, the one with "YOU")
+    own_status: str = ""           # status line under the own row ("Battle Royale", ...)
     others: list[str] = field(default_factory=list)
     debug: list[str] = field(default_factory=list)
+
+    @property
+    def sitting_out(self) -> bool:
+        """The own status line says "Sitting Out"."""
+        return bool(self.own_status) and similarity(normalize(SITTING_OUT_TEXT),
+                                                    normalize(self.own_status)) >= 0.8
 
 
 class SocialReader:
@@ -171,9 +179,9 @@ class SocialReader:
         # The own row comes first. Its yellow "YOU" badge is not read by OCR.
         own = members[0]
         others = [r.text for r in members[1:] if r.text]
-        info = PartyInfo(True, len(members), own.text, others, dbg)
-        count = info.count
-        dbg.append(f"party: count={count} own={info.own!r} others={others}")
+        info = PartyInfo(True, len(members), own.text, own.status_text, others, dbg)
+        dbg.append(f"party: count={info.count} own={info.own!r} "
+                   f"own status={info.own_status!r} others={others}")
         return info
 
     def friend_row(self, rows: list[Row], lines: list[OcrLine], name: str,
