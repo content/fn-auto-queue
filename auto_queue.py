@@ -126,6 +126,16 @@ DEFAULT_CONFIG = {
     "mobile_check_interval_sec": 1.0,
     "mobile_relocate_sec": 30.0,  # find the stream in the browser again this often
     "mobile_record_sec": 20.0,  # save a stream frame with its OCR text this often (0 = off)
+    "mobile_actions": True,  # false = only watch and record, never tap
+    "mobile_click_cooldown_sec": 2.5,  # min time between two taps
+    # Mobile Fortnite readies up by itself; tap READY only when the button
+    # stayed visible this long.
+    "mobile_ready_delay_sec": 15.0,
+    "mobile_leave_spectating": True,  # leave the match when the phone spectates
+    # Leave when the phone is still in a match this long after the PC bot left
+    # its match (0 = off; needs the PC bot in the same process).
+    "mobile_leave_after_pc_sec": 45.0,
+    "mobile_alert_sitting_out_sec": 900.0,  # ring when sitting out this long (0 = off)
     # Look for a new version on GitHub this often while running. When one is
     # found, the bot restarts outside a match (run.bat pulls and starts it).
     "auto_update": True,
@@ -798,7 +808,8 @@ def run(cfg: dict, resume: bool = False) -> bool:
     bot.caller = make_caller(cfg, TELEGRAM_SESSION)
     bot.relay = make_relay(cfg, target)
     bot.updater = UpdateChecker.create(ROOT, cfg, log)
-    phone = mobile.start_thread(cfg, DEBUG_DIR) if cfg["mobile_enabled"] else None
+    phone = (mobile.start_thread(cfg, DEBUG_DIR, pc_state=lambda: bot.state, ring=bot.ring)
+             if cfg["mobile_enabled"] else None)
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
         ("OCR language", bot.ocr.language),
@@ -855,7 +866,13 @@ def mobile_only(cfg: dict) -> None:
         ("Pause input", "F9 (toggle; the bot stops moving the mouse)"),
         ("Stop", "F8 or Ctrl+C"),
     ])
-    mobile.MobileBot(cfg, DEBUG_DIR, sleep_checked).run()
+    caller = make_caller(cfg, TELEGRAM_SESSION)
+    try:
+        mobile.MobileBot(cfg, DEBUG_DIR, sleep_checked,
+                         ring=caller.ring if caller else None).run()
+    finally:
+        if caller:
+            caller.stop()
 
 
 def telegram_test(cfg: dict, text: str) -> None:
@@ -970,6 +987,8 @@ def main() -> None:
                     help="keep the saved target without asking (restart after an update)")
     ap.add_argument("--mobile-only", action="store_true",
                     help="run only the cloud phone bot (no PC game needed)")
+    ap.add_argument("--mobile", action="store_true",
+                    help="with --test: the images are phone stream frames (debug/mobile)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -984,6 +1003,9 @@ def main() -> None:
             relay_test(cfg, args.relay_test)
         except KeyboardInterrupt:
             log("Stopped.", "info")
+        return
+    if args.test and args.mobile:
+        mobile.test_images(collect_images(args.test))
         return
     if args.test:
         test_images(args.test, args.region, args.target, cfg)

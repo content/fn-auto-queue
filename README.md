@@ -428,8 +428,33 @@ The mobile bot clicks with the real mouse. The PC bot and the mobile bot never s
 input at the same time, and after a click on the phone the previous window (the PC
 game) gets the focus back. F9 pauses the input of both.
 
+What the mobile bot does (all from OCR text and shapes, no fixed positions):
+
+- **Error dialogs** (problem / disconnected / failed ...): taps RECONNECT, RETRY,
+  TRY AGAIN, CONTINUE, OK or CLOSE. The Android "isn't responding" dialog gets WAIT.
+  Repeated errors ring on Telegram like on the PC.
+- **Ready**: mobile Fortnite readies up by itself, but sometimes it stops. When the
+  READY button stays visible for `mobile_ready_delay_sec`, the bot taps it.
+  "Are you still here?" is answered with READY. "GOT IT" notices are closed.
+- **Sitting out**: logged. READY is tapped as soon as the lobby shows it again. When it
+  lasts `mobile_alert_sitting_out_sec`, Telegram rings.
+- **Spectating**, or still in a match `mobile_leave_after_pc_sec` after the PC bot left
+  its match: taps the menu icon (three white bars, found by shape), then Return to lobby
+  / Leave match, then confirms.
+- Match recap (RETURN TO LOBBY), reward (CLAIM) and "tap to continue" screens.
+
+Lobby detection uses the mobile lobby texts: `CHAT`, `EMOTE`, `BACK`, `PLAY` and the
+mode panel (`BATTLE ROYALE`, `Squad`) with the READY / CANCEL button.
+
 Frames: every `mobile_record_sec` seconds the bot saves the stream with the OCR text of
-the whole stream into `debug/mobile/<run>/` (`sample_*.png` + `.txt`).
+the whole stream into `debug/mobile/<run>/` (`sample_*.png` + `.txt`), plus one frame on
+every state change and tap.
+
+Test detection on saved stream frames:
+
+```powershell
+.\.venv\Scripts\python.exe auto_queue.py --test debug\mobile61201_001717 --mobile
+```
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
@@ -438,6 +463,12 @@ the whole stream into `debug/mobile/<run>/` (`sample_*.png` + `.txt`).
 | `mobile_check_interval_sec` | `1.0` | Time between checks |
 | `mobile_relocate_sec` | `30.0` | Find the stream in the browser window again this often |
 | `mobile_record_sec` | `20.0` | Save a sample frame this often (`0` = off) |
+| `mobile_actions` | `true` | `false` = only watch and record, never tap |
+| `mobile_click_cooldown_sec` | `2.5` | Minimum time between two taps |
+| `mobile_ready_delay_sec` | `15.0` | Tap READY only after the button stayed visible this long |
+| `mobile_leave_spectating` | `true` | Leave the match when the phone spectates |
+| `mobile_leave_after_pc_sec` | `45.0` | Leave when still in a match this long after the PC bot left (`0` = off) |
+| `mobile_alert_sitting_out_sec` | `900.0` | Ring when sitting out this long (`0` = off) |
 
 ## Testing detection on screenshots
 
