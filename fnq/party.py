@@ -246,7 +246,7 @@ class PartyActions:
             return False
         if find_line(lines, "Social", 0.85):
             return True
-        if not self.vision.menu_open(frame, lines):
+        if not (self.vision.menu_open(frame, lines) and self.vision.panel_tabs_visible(frame)):
             if not self.win.press("esc"):
                 return False
         esc_at = time.time()
@@ -260,7 +260,9 @@ class PartyActions:
             if find_line(lines, "Social", 0.85):
                 return True
             now = time.time()
-            if self.vision.menu_open(frame, lines):
+            # Only with the tab bar seen: without the panel the Social tab
+            # position is the V-bucks button of the lobby top bar.
+            if self.vision.menu_open(frame, lines) and self.vision.panel_tabs_visible(frame):
                 if now - tab_clicked > 1.0:
                     self._click_ref(frame, SOCIAL_TAB)
                     tab_clicked = now

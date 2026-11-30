@@ -42,6 +42,17 @@ PLACEMENT_WORDS = ("YOU PLACED", "VOVPUCED")
 READY_PIXEL = (260, 590)            # inside the READY / CANCEL / WATCH button
 HAMBURGER = (1118, 46)              # hamburger tab in the ESC panel
 MENU_DARK_POINTS = [(850, 250), (850, 640), (1230, 640), (1230, 690)]
+# Gaps between the tab icons at the top of the ESC panel (Social, chat,
+# settings, hamburger). Grey there (~(65, 60, 80)) means the tab bar is shown.
+# In the lobby without the panel the V-bucks counter sits under the Social
+# tab, so a tab click without this check can open the V-bucks page.
+PANEL_TAB_GAPS = [(925, 46), (1000, 46), (1080, 46), (1150, 46)]
+PANEL_TAB_GAP_MIN = 40              # every channel between these (dark lobby
+PANEL_TAB_GAP_MAX = 110             # pages are near black) ...
+PANEL_TAB_GAP_SPREAD = 40           # ... and channels this close (no colour)
+PANEL_TAB_GAPS_MIN = 3
+# PLAY tab of the lobby top bar: the party and the READY button are on it.
+PLAY_TAB = (168, 45)
 # Own health bar (bottom left): start of the green bar and the white "+" icon.
 # Visible whenever the own in-match HUD is shown and the player is alive.
 HEALTH_GREEN_POINTS = [(48, 668), (60, 668)]
@@ -297,3 +308,15 @@ class Vision:
         return all(
             max(self.pixel(frame, p)[:3]) < MENU_DARK_MAX for p in MENU_DARK_POINTS
         )
+
+    def panel_tabs_visible(self, frame: Image.Image) -> bool:
+        """Tab bar of the ESC panel shown: grey gaps between the tab icons.
+        Required before clicking a tab, so the click never lands on the
+        lobby top bar (V-bucks) under it."""
+        hits = 0
+        for p in PANEL_TAB_GAPS:
+            px = self.pixel(frame, p)[:3]
+            if (PANEL_TAB_GAP_MIN <= min(px) and max(px) < PANEL_TAB_GAP_MAX
+                    and max(px) - min(px) < PANEL_TAB_GAP_SPREAD):
+                hits += 1
+        return hits >= PANEL_TAB_GAPS_MIN

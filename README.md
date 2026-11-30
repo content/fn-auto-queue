@@ -363,7 +363,9 @@ when a fresh read of its party list shows the sender already in it.
 
 The receiving console logs every decision (`will accept`, `already in the party`,
 `not for this bot`, ...). In the lobby an ESC press is sometimes lost; the bot presses
-ESC again until the Social panel shows.
+ESC again until the Social panel shows. The Social tab is clicked only when the grey
+tab bar of the panel is seen: without the panel, that spot is the V-bucks button of
+the lobby top bar.
 
 Check the panel parsing on a screenshot of the open Social panel:
 
