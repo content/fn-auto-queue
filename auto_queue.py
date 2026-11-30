@@ -136,6 +136,9 @@ DEFAULT_CONFIG = {
     # its match (0 = off; needs the PC bot in the same process).
     "mobile_leave_after_pc_sec": 45.0,
     "mobile_alert_sitting_out_sec": 900.0,  # ring when sitting out this long (0 = off)
+    # Mobile debug: frames (PNG + .txt) and mobile.log in debug/mobile/<run>/.
+    "mobile_debug_screenshots": True,
+    "mobile_debug_max_files": 2000,  # frames kept; the oldest are deleted first
     # Look for a new version on GitHub this often while running. When one is
     # found, the bot restarts outside a match (run.bat pulls and starts it).
     "auto_update": True,

@@ -446,9 +446,18 @@ What the mobile bot does (all from OCR text and shapes, no fixed positions):
 Lobby detection uses the mobile lobby texts: `CHAT`, `EMOTE`, `BACK`, `PLAY` and the
 mode panel (`BATTLE ROYALE`, `Squad`) with the READY / CANCEL button.
 
-Frames: every `mobile_record_sec` seconds the bot saves the stream with the OCR text of
-the whole stream into `debug/mobile/<run>/` (`sample_*.png` + `.txt`), plus one frame on
-every state change and tap.
+Mobile debug works like the PC debug screenshots, in its own folder
+`debug/mobile/<run>/`:
+
+- Every saved frame is a PNG of the phone stream plus a `.txt` file with the same name:
+  the stream rectangle, the detection details and every OCR line with its position.
+- Frames are saved every `mobile_record_sec` seconds (`sample_*`), on every state change
+  (`state_*`) and on every tap (`tap_*`). On an error dialog, a leave start and a failed
+  leave, the last 15 frames before it are written too (`*_histNN`).
+- At most `mobile_debug_max_files` frames (default 2000) are kept. When the limit is
+  reached, the oldest frame is deleted for each new one.
+- `mobile.log` holds every mobile log line as plain text. Over 5 MB it moves to
+  `mobile.log.old` and a new file starts.
 
 Test detection on saved stream frames:
 
@@ -469,6 +478,8 @@ Test detection on saved stream frames:
 | `mobile_leave_spectating` | `true` | Leave the match when the phone spectates |
 | `mobile_leave_after_pc_sec` | `45.0` | Leave when still in a match this long after the PC bot left (`0` = off) |
 | `mobile_alert_sitting_out_sec` | `900.0` | Ring when sitting out this long (`0` = off) |
+| `mobile_debug_screenshots` | `true` | Save mobile debug frames and `mobile.log` |
+| `mobile_debug_max_files` | `2000` | Mobile frames kept; the oldest are deleted first |
 
 ## Testing detection on screenshots
 

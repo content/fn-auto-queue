@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from PIL import Image
+from rich.text import Text
 
 from . import ui
 from .debug import DebugRecorder
@@ -41,6 +42,7 @@ from .phone import PhoneWindow
 
 log = ui.log
 TAG = "[bold bright_magenta]Mobile[/] "
+LOG_MAX_BYTES = 5_000_000  # mobile.log size before it is rotated
 STREAM_TARGET_H = 900  # OCR upscale so the stream is about this tall
 LEAVE_TIMEOUT_SEC = 45.0  # give up one leave attempt after this long
 MATCH_CHECKS_BEFORE_LEAVE = 2  # in-match checks in a row before the PC hint is used
@@ -74,7 +76,9 @@ class MobileBot:
         self.pc_state = pc_state
         self.ring_cb = ring
         self.phone = PhoneWindow(cfg["mobile_window_title"], cfg["mobile_relocate_sec"])
-        self.dbg = DebugRecorder(debug_dir / "mobile", True)
+        self.dbg = DebugRecorder(debug_dir / "mobile", cfg["mobile_debug_screenshots"],
+                                 max_files=cfg["mobile_debug_max_files"])
+        self.log_path = self.dbg.dir / "mobile.log" if self.dbg.enabled else None
         self.ocr: OcrReader | None = None  # created in the bot's own thread
         self.state: MState | None = None
         self.last_record = 0.0
@@ -94,6 +98,21 @@ class MobileBot:
 
     def log(self, msg: str, level: str = "info") -> None:
         log(TAG + msg, level)
+        self.write_log(msg, level)
+
+    def write_log(self, msg: str, level: str) -> None:
+        """Append the line to debug/mobile/<run>/mobile.log (plain text). Over
+        LOG_MAX_BYTES the file moves to mobile.log.old and a new one starts."""
+        if not self.log_path:
+            return
+        try:
+            if self.log_path.exists() and self.log_path.stat().st_size > LOG_MAX_BYTES:
+                self.log_path.replace(self.log_path.with_suffix(".log.old"))
+            plain = Text.from_markup(msg).plain
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {level.upper():<6} {plain}\n")
+        except (OSError, ValueError):
+            pass
 
     def ring(self, text: str, frame: Image.Image | None) -> None:
         self.log(text, "alert")
@@ -126,6 +145,7 @@ class MobileBot:
         det = detect(frame, lines)
         info = [f"stream: {self.phone.stream}"] + det.debug + describe(lines)
         self.set_state(det.state, frame, info)
+        self.dbg.remember(frame, info)
         if self.cfg["mobile_record_sec"] > 0 and now - self.last_record >= self.cfg["mobile_record_sec"]:
             self.last_record = now
             self.dbg.save(frame, "sample", info)
@@ -181,6 +201,7 @@ class MobileBot:
                       info + [f"tap {xy}"])
         if not self.phone.click(*xy):
             self.log("Tap not sent (input paused, browser covered or stream lost).", "warn")
+            self.dbg.save(frame, "tap_not_sent", info + [f"tap {xy}"], min_interval=10.0)
             return False
         return True
 
@@ -197,6 +218,7 @@ class MobileBot:
             self.pc_left_at = None
 
         if st == MState.ERROR_DIALOG:
+            self.dbg.dump_ring("error_dialog")
             if self.tap(frame, det.click, det.label, info, now):
                 self.count_error(frame, now)
         elif st in (MState.STILL_HERE, MState.REWARD, MState.TAP_CONTINUE, MState.RECAP,
@@ -265,8 +287,11 @@ class MobileBot:
             self.last_menu_tap = None
             self.log(f"Leaving the match ({reason}).", "warn")
             self.dbg.save(frame, "leave_start", info + [reason])
+            self.dbg.dump_ring("leave_start")
         if now > self.leave_until:
             self.leave_until = 0.0
+            self.dbg.save(frame, "leave_failed", info)
+            self.dbg.dump_ring("leave_failed")
             self.ring(f"could not leave the match ({self.leave_reason}).", frame)
             return
         if det.leave_click:
