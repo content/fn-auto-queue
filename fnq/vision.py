@@ -247,10 +247,14 @@ class Vision:
     def _play_tab(self, frame: Image.Image, nav: list[OcrLine]) -> tuple[int, int]:
         """Client coords of the PLAY tab: the OCR hit left of the other tabs,
         else the fixed position (the selected tab's dark-on-white text is
-        not always read)."""
+        not always read).
+
+        OCR can merge PLAY with the next tab into one line ("PLAY G'TREASURE");
+        the centre of that line is on the other tab, so only a line that is
+        PLAY alone is used."""
         limit = PLAY_TAB[0] * 2 * frame.width / REF_W
         hit = find_line([l for l in nav if l.x < limit], "PLAY", threshold=0.9)
-        if hit:
+        if hit and len(hit.norm) <= len("play") + 1:
             cx, cy = hit.center
             return round(cx), round(cy)
         return self.point(frame, PLAY_TAB)
