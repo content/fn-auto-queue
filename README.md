@@ -358,7 +358,9 @@ It looks for `relay_accept_timeout_sec`, because the game invite can arrive late
 than the room message. An invite received during a match waits for the lobby (at most
 `relay_invite_pending_sec`).
 
-The message carries the sender's party size. The bigger party stays together: a bot in
+The message carries the sender's party size. The receiver decides in the lobby, after
+a fresh read of its own party (a size from an earlier check can be out of date). A
+sender who is already in the party is skipped. The bigger party stays together: a bot in
 a bigger party does not accept, but invites the sender back (the sender then accepts).
 With the same size (for example two bots alone, inviting each other) only the bot with
 the alphabetically greater name accepts, so both end up in one party.
