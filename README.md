@@ -408,6 +408,37 @@ Check the panel parsing on a screenshot of the open Social panel:
 Each decision saves a debug frame: `party_read`, `invite_click`, `invite_no_button`,
 `invite_friend_missing`, `accept_click`, `accept_no_button`, `accept_missing`.
 
+## Cloud phone (mobile Fortnite)
+
+Optional, off by default. A second Fortnite account can run as mobile Fortnite on a
+cloud phone (for example VMOS Cloud) shown in a browser tab. The mobile bot watches
+that tab next to the PC bot.
+
+- Turn it on with `"mobile_enabled": true` in `config.json`. It then runs in the
+  same process as the PC bot.
+- Or run it alone, without the PC game: `.\.venv\Scripts\python.exe auto_queue.py --mobile-only`.
+
+Nothing is at a fixed position. The bot finds the browser window whose title holds
+`mobile_window_title` (default `VMOS`, so keep the cloud phone tab active). Inside it,
+it finds the phone stream as the large landscape rectangle with sharp straight borders.
+Every position after that is relative to the stream. Keep the browser window visible
+and not covered by other windows.
+
+The mobile bot clicks with the real mouse. The PC bot and the mobile bot never send
+input at the same time, and after a click on the phone the previous window (the PC
+game) gets the focus back. F9 pauses the input of both.
+
+Frames: every `mobile_record_sec` seconds the bot saves the stream with the OCR text of
+the whole stream into `debug/mobile/<run>/` (`sample_*.png` + `.txt`).
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `mobile_enabled` | `false` | Run the mobile bot next to the PC bot |
+| `mobile_window_title` | `"VMOS"` | Part of the browser window title |
+| `mobile_check_interval_sec` | `1.0` | Time between checks |
+| `mobile_relocate_sec` | `30.0` | Find the stream in the browser window again this often |
+| `mobile_record_sec` | `20.0` | Save a sample frame this often (`0` = off) |
+
 ## Testing detection on screenshots
 
 ```powershell

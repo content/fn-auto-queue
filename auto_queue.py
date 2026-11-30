@@ -21,6 +21,7 @@ import win32api
 from PIL import Image
 
 from fnq import ui
+from fnq import mobile
 from fnq.debug import DebugRecorder
 from fnq.notify import TelegramCaller, make_caller
 from fnq.party import PartyActions, PartyInfo, SocialReader, name_matches
@@ -118,6 +119,13 @@ DEFAULT_CONFIG = {
     # Lobby without READY / party panel (another tab, e.g. V-bucks): click the
     # PLAY tab at most this often.
     "play_tab_cooldown_sec": 10.0,
+    # Cloud phone (mobile Fortnite streamed in a browser tab, e.g. VMOS Cloud).
+    # Off by default; `auto_queue.py --mobile-only` runs it without the PC bot.
+    "mobile_enabled": False,
+    "mobile_window_title": "VMOS",  # part of the browser window title (the active tab)
+    "mobile_check_interval_sec": 1.0,
+    "mobile_relocate_sec": 30.0,  # find the stream in the browser again this often
+    "mobile_record_sec": 20.0,  # save a stream frame with its OCR text this often (0 = off)
     # Look for a new version on GitHub this often while running. When one is
     # found, the bot restarts outside a match (run.bat pulls and starts it).
     "auto_update": True,
@@ -790,6 +798,7 @@ def run(cfg: dict, resume: bool = False) -> bool:
     bot.caller = make_caller(cfg, TELEGRAM_SESSION)
     bot.relay = make_relay(cfg, target)
     bot.updater = UpdateChecker.create(ROOT, cfg, log)
+    phone = mobile.start_thread(cfg, DEBUG_DIR) if cfg["mobile_enabled"] else None
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
         ("OCR language", bot.ocr.language),
@@ -811,6 +820,8 @@ def run(cfg: dict, resume: bool = False) -> bool:
                          "restarts outside a match"
                          if bot.updater.can_restart else "checks GitHub (start run.bat to install)")
                         if bot.updater else "off"),
+        ("Cloud phone", f"on (browser tab with {cfg['mobile_window_title']!r} in its title)"
+                        if phone else "off"),
         ("Pause input", "F9 (toggle; the bot stops moving the mouse)"),
         ("Stop", "F8 or Ctrl+C"),
     ])
@@ -834,6 +845,17 @@ def run(cfg: dict, resume: bool = False) -> bool:
             bot.caller.stop()
         if bot.relay:
             bot.relay.stop()
+
+
+def mobile_only(cfg: dict) -> None:
+    """Cloud phone bot alone, in the main thread (F8 stops, F9 pauses input)."""
+    ui.banner()
+    ui.info_panel([
+        ("Cloud phone", f"browser tab with {cfg['mobile_window_title']!r} in its title"),
+        ("Pause input", "F9 (toggle; the bot stops moving the mouse)"),
+        ("Stop", "F8 or Ctrl+C"),
+    ])
+    mobile.MobileBot(cfg, DEBUG_DIR, sleep_checked).run()
 
 
 def telegram_test(cfg: dict, text: str) -> None:
@@ -946,9 +968,17 @@ def main() -> None:
                          "also send an invite from that name")
     ap.add_argument("--resume", action="store_true",
                     help="keep the saved target without asking (restart after an update)")
+    ap.add_argument("--mobile-only", action="store_true",
+                    help="run only the cloud phone bot (no PC game needed)")
     args = ap.parse_args()
 
     cfg = load_config()
+    if args.mobile_only:
+        try:
+            mobile_only(cfg)
+        except KeyboardInterrupt:
+            log("Stopped.", "info")
+        return
     if args.relay_test is not None:
         try:
             relay_test(cfg, args.relay_test)
