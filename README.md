@@ -81,6 +81,10 @@ current state, target status, check time, leave count and uptime.
 Stop: `F8`, or `Ctrl+C` in the console. Moving the mouse into a screen corner also aborts
 (fail-safe).
 
+Pause input: `F9` toggles. While paused the bot sends no mouse or keyboard input and
+does not focus the game window, so the PC can be used. It still watches the screen and
+logs. The footer of the status bar shows `F9 = mouse on` or `MOUSE PAUSED`.
+
 Before every click or key press the script brings the game window to the foreground.
 If that fails, no input is sent.
 

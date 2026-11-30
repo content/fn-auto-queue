@@ -3,6 +3,7 @@ chosen teammate leaves.
 
 Run:   python auto_queue.py
 Stop:  F8 (or Ctrl+C in the console)
+Pause: F9 toggles all mouse / keyboard input of the bot
 Test detection on screenshots of the game client area (or debug frames):
        python auto_queue.py --test images/Ingame.png --region 640,336,1280,720
        python auto_queue.py --test debug/20261126_201300 --target Ivakaa
@@ -30,7 +31,7 @@ from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
 from fnq.updater import RESTART_EXIT_CODE, UpdateChecker
 from fnq.vision import HAMBURGER, LOBBY_STATES, Detection, State, Vision
-from fnq.window import GameWindow
+from fnq.window import GameWindow, input_paused, set_input_paused
 
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
@@ -124,6 +125,7 @@ DEFAULT_CONFIG = {
 }
 STOP_KEY = 0x77  # VK_F8
 INVITE_KEY = 0x76  # VK_F7: invite the saved party members now
+PAUSE_KEY = 0x78  # VK_F9: toggle the bot's mouse / keyboard input
 SKIP_PRESS_GAP_SEC = 0.3  # pause between SPACE presses in one round
 JUMP_WORD = normalize("JUMP")  # "Space TO JUMP" on the battle bus
 log = ui.log
@@ -138,11 +140,30 @@ def invite_requested() -> bool:
     return bool(win32api.GetAsyncKeyState(INVITE_KEY) & 0x8001)
 
 
+_pause_key_down = False
+
+
+def check_pause_key() -> None:
+    """Toggle the input pause on each F9 press (key-down edge)."""
+    global _pause_key_down
+    down = bool(win32api.GetAsyncKeyState(PAUSE_KEY) & 0x8000)
+    if down and not _pause_key_down:
+        paused = not input_paused()
+        set_input_paused(paused)
+        if paused:
+            log("F9 - mouse / keyboard input PAUSED (the bot only watches). F9 again to resume.",
+                "warn")
+        else:
+            log("F9 - mouse / keyboard input resumed.", "ok")
+    _pause_key_down = down
+
+
 def sleep_checked(seconds: float) -> None:
     end = time.time() + seconds
     while True:
         if stop_requested():
             raise KeyboardInterrupt
+        check_pause_key()
         left = end - time.time()
         if left <= 0:
             return
@@ -261,7 +282,7 @@ class Bot:
     # -- helpers ----------------------------------------------------------
     def prepare_window(self) -> None:
         """Once per game window (again after a game restart): focus, then move."""
-        if not self.win.find() or self.win.hwnd == self.prepared_hwnd:
+        if input_paused() or not self.win.find() or self.win.hwnd == self.prepared_hwnd:
             return
         if self.win.focus():
             log("Fortnite window focused.", "ok")
@@ -306,6 +327,7 @@ class Bot:
                                      paused=bool(self.restarter and self.restarter.busy))
                 status.update(state=self.state or State.UNKNOWN,
                               target_status=self.target_status,
+                              input_paused=input_paused(),
                               check_ms=(time.perf_counter() - t0) * 1000)
                 if self.update_now():
                     return True
@@ -789,6 +811,7 @@ def run(cfg: dict, resume: bool = False) -> bool:
                          "restarts outside a match"
                          if bot.updater.can_restart else "checks GitHub (start run.bat to install)")
                         if bot.updater else "off"),
+        ("Pause input", "F9 (toggle; the bot stops moving the mouse)"),
         ("Stop", "F8 or Ctrl+C"),
     ])
     try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import threading
 import time
 
 import mss
@@ -32,6 +33,23 @@ pydirectinput.FAILSAFE = True
 WINDOW_CLASS = "UnrealWindow"
 WINDOW_TITLE = "Fortnite"
 GAME_EXE = "FortniteClient-Win64-Shipping.exe"
+# Held while sending mouse / keyboard input. The PC game and the cloud phone
+# (fnq.phone) share the real mouse, so their inputs must not interleave.
+INPUT_LOCK = threading.RLock()
+# Set by the pause hotkey: no mouse / keyboard input and no focus change, so
+# the PC can be used while the bot keeps watching the screen.
+_input_paused = threading.Event()
+
+
+def input_paused() -> bool:
+    return _input_paused.is_set()
+
+
+def set_input_paused(paused: bool) -> None:
+    if paused:
+        _input_paused.set()
+    else:
+        _input_paused.clear()
 
 
 class GameWindow:
@@ -110,7 +128,7 @@ class GameWindow:
     def focus(self) -> bool:
         """Bring the game to the foreground. Input is only sent when this
         succeeds, so clicks never land in another application."""
-        if not self.find():
+        if input_paused() or not self.find():
             return False
         if self._is_focused():
             return True
@@ -133,34 +151,37 @@ class GameWindow:
                 and not win32gui.IsIconic(self.hwnd))
 
     def click(self, x: int, y: int) -> bool:
-        rect = self.client_rect()
-        if rect is None or not self.focus():
-            return False
-        left, top, _, _ = rect
-        sx, sy = left + int(x), top + int(y)
-        pydirectinput.moveTo(sx, sy)
-        time.sleep(0.08)
-        pydirectinput.mouseDown()
-        time.sleep(0.06)
-        pydirectinput.mouseUp()
-        return True
+        with INPUT_LOCK:
+            rect = self.client_rect()
+            if rect is None or not self.focus():
+                return False
+            left, top, _, _ = rect
+            sx, sy = left + int(x), top + int(y)
+            pydirectinput.moveTo(sx, sy)
+            time.sleep(0.08)
+            pydirectinput.mouseDown()
+            time.sleep(0.06)
+            pydirectinput.mouseUp()
+            return True
 
     def scroll(self, x: int, y: int, notches: int) -> bool:
         """Mouse wheel at client point (x, y): positive = up, negative = down."""
-        rect = self.client_rect()
-        if rect is None or not self.focus():
-            return False
-        left, top, _, _ = rect
-        pydirectinput.moveTo(left + int(x), top + int(y))
-        time.sleep(0.05)
-        step = 1 if notches > 0 else -1
-        for _ in range(abs(notches)):
-            win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, step * win32con.WHEEL_DELTA, 0)
-            time.sleep(0.02)
-        return True
+        with INPUT_LOCK:
+            rect = self.client_rect()
+            if rect is None or not self.focus():
+                return False
+            left, top, _, _ = rect
+            pydirectinput.moveTo(left + int(x), top + int(y))
+            time.sleep(0.05)
+            step = 1 if notches > 0 else -1
+            for _ in range(abs(notches)):
+                win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, step * win32con.WHEEL_DELTA, 0)
+                time.sleep(0.02)
+            return True
 
     def press(self, key: str) -> bool:
-        if not self.focus():
-            return False
-        pydirectinput.press(key)
-        return True
+        with INPUT_LOCK:
+            if not self.focus():
+                return False
+            pydirectinput.press(key)
+            return True

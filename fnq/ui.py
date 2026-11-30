@@ -83,6 +83,7 @@ class StatusBar:
         self.check_ms = 0.0
         self.leaves = 0
         self.started = time.time()
+        self.input_paused = False
         self._live = Live(self._render(), console=console, refresh_per_second=8, transient=True)
 
     def __enter__(self) -> "StatusBar":
@@ -113,5 +114,8 @@ class StatusBar:
             Text.assemble(("Leaves ", "grey62"), (str(self.leaves), "bold magenta")),
             Text.assemble(("Uptime ", "grey62"), (f"{up // 3600:02d}:{up % 3600 // 60:02d}:{up % 60:02d}", "white")),
         )
+        mouse = ("[bold black on yellow] MOUSE PAUSED [/]" if self.input_paused
+                 else "[green]mouse on[/]")
         return Panel(t, box=box.ROUNDED, border_style="bright_black",
-                     subtitle="[grey50]F7 = invite party  •  F8 = stop[/]", subtitle_align="right")
+                     subtitle=f"[grey50]F7 = invite party  •  F8 = stop  •  F9 = [/]{mouse}",
+                     subtitle_align="right")
