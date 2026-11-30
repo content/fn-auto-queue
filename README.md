@@ -58,6 +58,13 @@ Easiest: double-click `run.bat`. It:
 If the folder came from a ZIP download, `run.bat` links it to the GitHub repo on the
 first start (needs Git for Windows). `config.json` is never touched.
 
+While the bot runs it also checks GitHub every `auto_update_check_sec` seconds
+(`git ls-remote`, one small request). When a new version is pushed, the bot waits until
+it is not in a match (no game restart or party invite in progress either), exits, and
+`run.bat` pulls the update, installs changed requirements and starts the bot again with
+the saved target, without asking. Local changes or local commits not on GitHub block
+this. A manual start (without `run.bat`) only logs that an update is available.
+
 Manual start:
 
 ```powershell
@@ -221,6 +228,8 @@ Replay a run offline:
 | `relay_secret` | "" | Shared secret, the same on every bot (empty = off): hides the room and signs every message |
 | `relay_invite_retries` | 1 | Invite a member again this often after it replied "not accepted" |
 | `play_tab_cooldown_sec` | 10 | Lobby without the party view: minimum time between PLAY tab clicks |
+| `auto_update` | true | Check GitHub for a new version while running |
+| `auto_update_check_sec` | 15 | Time between update checks (minimum 5) |
 | `relay_party_members` | [] | Last seen party members without the bot; updated by the party check |
 | `relay_own_name` | – | Own name as read from the party list; updated by the party check |
 | `relay_party_check_sec` | 60 | Minimum time between party checks before READY |

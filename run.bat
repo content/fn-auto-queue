@@ -7,7 +7,8 @@ rem  fn-auto-queue launcher
 rem   1. Auto-update from GitHub (fast-forward only)
 rem   2. Find Python 3.10+, create .venv if missing or broken
 rem   3. Install requirements when requirements.txt changed
-rem   4. Start auto_queue.py
+rem   4. Start auto_queue.py; when it exits with code 3 (update found
+rem      on GitHub while running) go back to step 1
 rem
 rem  Usage: run.bat [--no-update]
 rem ============================================================
@@ -47,6 +48,8 @@ if errorlevel 1 (
     echo [UPDATE] Install Git for Windows to enable it: winget install Git.Git
     goto :python
 )
+rem Let the bot check GitHub while running and exit with code 3 on an update.
+set "FNQ_AUTO_UPDATE=1"
 
 if not exist ".git" goto :update_init
 
@@ -152,8 +155,16 @@ rem  4. Run
 rem ------------------------------------------------------------
 :run
 echo.
-".venv\Scripts\python.exe" auto_queue.py
+".venv\Scripts\python.exe" auto_queue.py %RESUME%
 set "RC=%ERRORLEVEL%"
+rem Exit code 3: the bot found an update on GitHub while running. Pull it
+rem (step 1), install changed requirements and start again with the saved target.
+if "%RC%"=="3" (
+    echo.
+    echo [UPDATE] New version on GitHub, updating and restarting...
+    set "RESUME=--resume"
+    goto :start
+)
 if not "%RC%"=="0" (
     echo.
     echo [ERROR] auto_queue.py exited with code %RC%.

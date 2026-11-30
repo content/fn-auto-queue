@@ -28,6 +28,7 @@ from fnq.restart import GameRestarter
 from fnq.watchdog import Watchdog
 from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
+from fnq.updater import RESTART_EXIT_CODE, UpdateChecker
 from fnq.vision import HAMBURGER, LOBBY_STATES, Detection, State, Vision
 from fnq.window import GameWindow
 
@@ -116,6 +117,10 @@ DEFAULT_CONFIG = {
     # Lobby without READY / party panel (another tab, e.g. V-bucks): click the
     # PLAY tab at most this often.
     "play_tab_cooldown_sec": 10.0,
+    # Look for a new version on GitHub this often while running. When one is
+    # found, the bot restarts outside a match (run.bat pulls and starts it).
+    "auto_update": True,
+    "auto_update_check_sec": 15.0,
 }
 STOP_KEY = 0x77  # VK_F8
 INVITE_KEY = 0x76  # VK_F7: invite the saved party members now
@@ -197,6 +202,7 @@ class Bot:
         self.sitting_out = False  # reported "sitting_out" to the room
         self.restart_busy = False  # reported "restarting" to the room
         self.last_play_click = 0.0
+        self.updater: UpdateChecker | None = None  # GitHub update check, None when off
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
         self.watchdog = Watchdog(cfg, self.ring, self.message,
@@ -280,7 +286,8 @@ class Bot:
             self.dbg.clear_ring()
 
     # -- main loop --------------------------------------------------------
-    def run(self) -> None:
+    def run(self) -> bool:
+        """Runs until F8 / Ctrl+C or an error. Returns True to restart for an update."""
         with ui.StatusBar(self.target) as status:
             self.status = status
             invite_requested()  # forget F7 presses made before the start
@@ -300,8 +307,22 @@ class Bot:
                 status.update(state=self.state or State.UNKNOWN,
                               target_status=self.target_status,
                               check_ms=(time.perf_counter() - t0) * 1000)
+                if self.update_now():
+                    return True
                 sleep_checked(self.cfg["fast_check_interval_sec"] if fast
                               else self.cfg["check_interval_sec"])
+
+    def update_now(self) -> bool:
+        """An update is waiting and nothing would be lost by a restart now:
+        not in a match (the target watch), no game restart, no invite open."""
+        if not (self.updater and self.updater.ready):
+            return False
+        if self.state == State.INGAME or (self.restarter and self.restarter.busy):
+            return False
+        if self.pending_invite or self.invite_round:
+            return False
+        log("Restarting to install the update...", "action")
+        return True
 
     # -- party invites (relay) ----------------------------------------------
     def handle_relay(self) -> None:
@@ -736,14 +757,17 @@ class Bot:
         return False
 
 
-def run(cfg: dict) -> None:
+def run(cfg: dict, resume: bool = False) -> bool:
+    """Returns True when the bot stopped to restart for an update."""
     ui.banner()
-    target = ui.ask_target(cfg.get("target_player", "").strip())
+    prev = cfg.get("target_player", "").strip()
+    target = prev if resume and prev else ui.ask_target(prev)
     cfg["target_player"] = target
     save_config(cfg)
     bot = Bot(cfg, target)
     bot.caller = make_caller(cfg, TELEGRAM_SESSION)
     bot.relay = make_relay(cfg, target)
+    bot.updater = UpdateChecker.create(ROOT, cfg, log)
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
         ("OCR language", bot.ocr.language),
@@ -761,10 +785,14 @@ def run(cfg: dict) -> None:
                          if cfg["auto_restart"] else "off"),
         ("Invite party", "F7 (saved members: "
                          f"{', '.join(cfg.get('relay_party_members') or []) or 'none yet'})"),
+        ("Auto update", (f"checks GitHub every {cfg['auto_update_check_sec']:g} s, "
+                         "restarts outside a match"
+                         if bot.updater.can_restart else "checks GitHub (start run.bat to install)")
+                        if bot.updater else "off"),
         ("Stop", "F8 or Ctrl+C"),
     ])
     try:
-        bot.run()
+        return bot.run()
     except Exception as e:
         # Ring before the traceback ends the script (F8 / Ctrl+C never get here).
         text = f"fn-auto-queue stopped with an error: {e!r}"
@@ -777,6 +805,8 @@ def run(cfg: dict) -> None:
                 pass
         raise
     finally:
+        if bot.updater:
+            bot.updater.stop()
         if bot.caller:
             bot.caller.stop()
         if bot.relay:
@@ -891,6 +921,8 @@ def main() -> None:
     ap.add_argument("--relay-test", nargs="?", const="", metavar="FROM",
                     help="join the target's relay room and print messages; with FROM, "
                          "also send an invite from that name")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the saved target without asking (restart after an update)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -910,7 +942,8 @@ def main() -> None:
             log("Stopped.", "info")
         return
     try:
-        run(cfg)
+        if run(cfg, args.resume):
+            sys.exit(RESTART_EXIT_CODE)
     except KeyboardInterrupt:
         log("Stopped.", "info")
         sys.exit(0)
