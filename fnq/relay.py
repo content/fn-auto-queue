@@ -7,17 +7,38 @@ message on that topic. No account, no key and no own server is needed.
 The room is the target player's name: every bot that follows the same target
 is in the same room. The name is normalized (case, accents and symbols do not
 matter) and hashed into the topic name, so it never appears in the URL.
-Anyone who knows the target name can read and send in the room.
+
+Without a secret, anyone who knows the target name can read and send in the
+room. With a shared secret (`relay_secret`, the same on every bot) the secret
+is hashed into the topic as well, and every message is signed with
+HMAC-SHA256; messages without a valid signature are dropped.
 
 Messages are JSON objects. Every message carries:
     v       protocol version (1)
-    type    message kind, e.g. "invite"
+    type    message kind (see below)
     sender  random ID of the sending bot; a bot ignores its own messages
-    ts      unix time of sending; messages older than `max_age` are dropped
+    ts      unix time of sending (sender clock, informational)
+    sig     HMAC-SHA256 of the message without "sig" (only with a secret)
 
-"invite" also carries:
+The age of a message is measured with the ntfy server's clock: the "time"
+field of the message event against the server time of the latest "open" /
+"keepalive" event. So a wrong clock on one PC does not drop fresh messages.
+Messages older than `max_age` are dropped (replayed after a reconnect).
+
+"invite"        party invites were sent
+    id      random ID of this invite round, quoted by the replies
     from    in-game name of the party leader who sent the party invites
     to      in-game names that were invited (empty list = everyone in the room)
+"invite_reply"  answer of an invited bot
+    re      "id" of the invite
+    from    in-game name of the answering bot
+    ok      true: accepted (or already in the party), false: not accepted
+    reason  short text for the log when not ok
+"status"        a bot tells the room about itself
+    from    in-game name of the bot
+    event   "sitting_out" / "restarting" / "back"
+    detail  short text for the log
+
 The listener runs in a background thread and reconnects on errors. Received
 messages wait in a queue until the bot loop takes them with `poll()`.
 """
@@ -25,6 +46,7 @@ messages wait in a queue until the bot loop takes them with `poll()`.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import queue
 import secrets
@@ -66,23 +88,42 @@ def _ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def room_topic(room: str) -> str:
+def room_topic(room: str, secret: str = "") -> str:
     """ntfy topic for a room: [A-Za-z0-9_-], at most 64 characters. The room
-    is normalized first, so "Ivakaa" and "ivakaa " share one topic."""
+    is normalized first, so "Ivakaa" and "ivakaa " share one topic. With a
+    secret, the topic cannot be found from the target name alone."""
     key = normalize(room) or room.strip()
+    if secret:
+        key += "\n" + secret
     return TOPIC_PREFIX + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
 
 
+def sign(msg: dict, secret: str) -> str:
+    """HMAC-SHA256 over the message without "sig" (sorted keys, compact JSON)."""
+    body = {k: v for k, v in msg.items() if k != "sig"}
+    data = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(secret.encode("utf-8"), data.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def new_id() -> str:
+    return secrets.token_hex(6)
+
+
 class Relay:
-    def __init__(self, server: str, room: str, max_age_sec: float = 120.0) -> None:
+    def __init__(self, server: str, room: str, max_age_sec: float = 120.0,
+                 secret: str = "") -> None:
         self.server = server.rstrip("/")
         self.room = room
-        self.topic = room_topic(room)
+        self.secret = secret
+        self.topic = room_topic(room, secret)
         self.max_age = max_age_sec
-        self.sender = secrets.token_hex(6)  # this bot, for skipping own messages
+        self.sender = new_id()  # this bot, for skipping own messages
         self._inbox: queue.Queue[dict] = queue.Queue()
         self._stop = threading.Event()
         self._since = str(int(time.time()))  # on reconnect: resume after the last seen message
+        # Server clock: (server unix time, local monotonic time) of the latest
+        # event that carried a time. Used to measure message age.
+        self._server_clock: tuple[float, float] | None = None
         self._resp = None
         self._ssl = _ssl_context()
         self._thread = threading.Thread(target=self._listen, name="relay", daemon=True)
@@ -109,6 +150,8 @@ class Relay:
         (a few hundred ms). Returns False on failure."""
         msg = {"v": PROTOCOL_VERSION, "type": type_, "sender": self.sender,
                "ts": round(time.time(), 3), **fields}
+        if self.secret:
+            msg["sig"] = sign(msg, self.secret)
         req = urllib.request.Request(
             f"{self.server}/{self.topic}",
             data=json.dumps(msg, ensure_ascii=False).encode("utf-8"),
@@ -122,9 +165,21 @@ class Relay:
             log(f"Relay: sending '{type_}' failed ({e!r}).", "warn")
             return False
 
-    def send_invite(self, from_name: str, to: list[str] | None = None) -> bool:
-        """Tell the room that `from_name` sent party invites to `to`."""
-        return self.send("invite", **{"from": from_name, "to": list(to or [])})
+    def send_invite(self, from_name: str, to: list[str] | None = None) -> str | None:
+        """Tell the room that `from_name` sent party invites to `to`. Returns
+        the invite ID (quoted by the replies), or None when sending failed."""
+        invite_id = new_id()
+        ok = self.send("invite", **{"id": invite_id, "from": from_name, "to": list(to or [])})
+        return invite_id if ok else None
+
+    def send_reply(self, invite_id: str, from_name: str, ok: bool, reason: str = "") -> bool:
+        """Answer an invite: accepted (or already in the party) or not."""
+        return self.send("invite_reply", **{"re": invite_id, "from": from_name,
+                                            "ok": ok, "reason": reason})
+
+    def send_status(self, from_name: str, event: str, detail: str = "") -> bool:
+        """Tell the room about this bot: "sitting_out", "restarting", "back"."""
+        return self.send("status", **{"from": from_name, "event": event, "detail": detail})
 
     # -- receiving --------------------------------------------------------
     def poll(self) -> list[dict]:
@@ -170,8 +225,16 @@ class Relay:
             event = json.loads(raw)
         except ValueError:
             return
-        if event.get("event") != "message":
-            return  # "open" / "keepalive"
+        if not isinstance(event, dict):
+            return
+        kind = event.get("event")
+        if kind in ("open", "keepalive"):
+            # Sent live, so their time is the server's "now".
+            if isinstance(event.get("time"), (int, float)):
+                self._server_clock = (float(event["time"]), time.monotonic())
+            return
+        if kind != "message":
+            return
         if event.get("id"):
             self._since = event["id"]
         try:
@@ -182,11 +245,27 @@ class Relay:
             return
         if msg.get("sender") == self.sender:
             return
-        age = time.time() - float(msg.get("ts", 0))
+        if self.secret and not hmac.compare_digest(str(msg.get("sig", "")),
+                                                   sign(msg, self.secret)):
+            log(f"Relay: dropped a '{msg.get('type')}' message with a bad signature.", "warn")
+            return
+        age = self._age(event, msg)
         if age > self.max_age:
             log(f"Relay: dropped old '{msg.get('type')}' message ({age:.0f} s).", "info")
             return
         self._inbox.put(msg)
+
+    def _age(self, event: dict, msg: dict) -> float:
+        """Message age on the server clock. Without a known server time (no
+        open / keepalive event yet), the local clock against the sender clock."""
+        sent = event.get("time")
+        if self._server_clock and isinstance(sent, (int, float)):
+            server_time, at = self._server_clock
+            return server_time + (time.monotonic() - at) - float(sent)
+        try:
+            return time.time() - float(msg.get("ts", 0))
+        except (TypeError, ValueError):
+            return float("inf")
 
 
 def make_relay(cfg: dict, room: str) -> Relay | None:
@@ -195,6 +274,7 @@ def make_relay(cfg: dict, room: str) -> Relay | None:
     if not cfg.get("relay_enabled", True) or not room.strip():
         return None
     relay = Relay(str(cfg.get("relay_server", "https://ntfy.sh")), room,
-                  float(cfg.get("relay_max_age_sec", 120.0)))
+                  float(cfg.get("relay_max_age_sec", 120.0)),
+                  str(cfg.get("relay_secret") or ""))
     relay.start()
     return relay
