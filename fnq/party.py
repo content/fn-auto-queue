@@ -52,6 +52,9 @@ INVITED_TEXT = "Invited you to their party"
 INVITE_BUTTON = "Invite to party"
 ACCEPT_BUTTON = "Accept party invite"
 BUTTON_THRESHOLD = 0.85           # "Invite to party" vs "Request to join party"
+INVITE_NAME_THRESHOLD = 0.6       # sender name vs an Invites row (few rows, relay confirmed)
+JUNK_MAX = 3                      # icon junk characters at a name's end
+JUNK_COST = 0.03                  # score cost per cut character
 
 SCROLL_STEP = 3                   # wheel notches per search step
 SCROLL_TOP = 25                   # wheel notches that surely reach the top
@@ -75,7 +78,16 @@ def name_score(name: str, text: str) -> tuple[float, int]:
     short, long_ = sorted((a, b), key=len)
     if len(short) < 3:
         return 0.0, 99
-    return similarity(short, long_), len(long_) - len(short)
+    best = similarity(short, long_)
+    # Junk on both sides ("tigiki" vs "tigiezj"): also compare with up to
+    # JUNK_MAX trailing characters cut off each, at a small cost per character.
+    for ta in range(JUNK_MAX + 1):
+        for tb in range(JUNK_MAX + 1):
+            x, y = a[:len(a) - ta], b[:len(b) - tb]
+            if (ta or tb) and min(len(x), len(y)) >= 4:
+                s, l = sorted((x, y), key=len)
+                best = max(best, similarity(s, l) - JUNK_COST * (ta + tb))
+    return best, len(long_) - len(short)
 
 
 def name_matches(name: str, text: str, threshold: float) -> bool:
@@ -180,11 +192,25 @@ class SocialReader:
         return best_row([r for r in rows if r.name.y > top], name, threshold)
 
     def invite_row(self, rows: list[Row], name: str, threshold: float) -> Row | None:
-        """Received invite from `name` (name row with "Invited you to their party!")."""
-        invites = [r for r in rows if r.status and find_line([r.status], INVITED_TEXT)]
+        """Received invite from `name` (name row with "Invited you to their party!").
+
+        The sender's name comes from OCR on the sender's screen, with its own
+        icon junk ("Tigikl"), and is read again here with other junk. So a
+        weaker match counts too, and a single invite on the list is taken
+        even without a name match: the relay message already says it comes."""
+        invites = self.invite_rows(rows)
         if not name:
             return invites[0] if invites else None
-        return best_row(invites, name, threshold)
+        row = best_row(invites, name, min(threshold, INVITE_NAME_THRESHOLD))
+        if row is None and len(invites) == 1:
+            row = invites[0]
+            log(f"Party: invite row {row.text!r} does not match {name!r}; "
+                "it is the only invite, taking it.", "warn")
+        return row
+
+    @staticmethod
+    def invite_rows(rows: list[Row]) -> list[Row]:
+        return [r for r in rows if r.status and find_line([r.status], INVITED_TEXT)]
 
 
 class PartyActions:
@@ -356,9 +382,15 @@ class PartyActions:
         try:
             end = time.time() + timeout
             frame = None
+            seen: list[str] = []  # every row read, for the debug file
+
+            def pick(rows: list[Row], lines: list[OcrLine]) -> Row | None:
+                seen.extend(f"{r.text!r} | {r.status_text!r}" for r in rows
+                            if f"{r.text!r} | {r.status_text!r}" not in seen)
+                return self.reader.invite_row(rows, sender, self.threshold)
+
             while time.time() < end:
-                frame, row = self._search(
-                    lambda rows, _lines: self.reader.invite_row(rows, sender, self.threshold))
+                frame, row = self._search(pick)
                 if row is None:
                     self.sleep(2.0)
                     continue
@@ -375,8 +407,10 @@ class PartyActions:
                 self._click_line(btn)
                 self.sleep(1.5)
                 return True
-            log(f"Party: no invite from [bold]{sender}[/] in {timeout:g} s.", "warn")
-            self.dbg.save(frame, "accept_missing", [f"sender: {sender}"])
+            invites = [s for s in seen if "invited" in s.lower()]
+            log(f"Party: no invite from [bold]{sender}[/] in {timeout:g} s "
+                f"(invite rows read: {', '.join(invites) or 'none'}).", "warn")
+            self.dbg.save(frame, "accept_missing", [f"sender: {sender}", "rows read:"] + seen)
             return False
         finally:
             self.close_menu()
