@@ -158,7 +158,8 @@ def find_menu_icons(frame: Image.Image) -> list[tuple[int, int]]:
             b1, b2, b3 = same[j], same[j + 1], same[j + 2]
             g1, g2 = b2[2] - b1[2], b3[2] - b2[2]
             width = b1[1] - b1[0] + 1
-            if 0 < g1 <= width * 0.6 and abs(g1 - g2) <= 2                     and _isolated(white, b1[0], b1[1], b1[2], b3[3]):
+            if (0 < g1 <= width * 0.6 and abs(g1 - g2) <= 2
+                    and _isolated(white, b1[0], b1[1], b1[2], b3[3])):
                 cx = x0 + (b1[0] + b1[1]) // 2
                 cy = (b1[2] + b3[3]) // 2
                 if all(abs(cx - x) > 4 or abs(cy - y) > 4 for x, y in icons):

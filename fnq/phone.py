@@ -32,6 +32,7 @@ EDGE_STEP = 14          # min channel difference across 2 px that counts as an e
 EDGE_GAP = 6            # an edge may break for this many px (dark game pixels)
 H_EDGE_FRACTION = 0.4   # share of the width a top / bottom border must cover
 V_EDGE_COVER = 0.6      # share of the height each side border must cover
+V_EDGE_END_SLACK = 0.15  # side borders start / end at most this share of the height from the corners
 MIN_ASPECT, MAX_ASPECT = 1.3, 2.8  # landscape stream (phones are about 2.0 - 2.3)
 MIN_WIDTH_SHARE = 0.25  # stream at least this share of the browser width
 
@@ -106,7 +107,13 @@ def locate_stream(img: Image.Image) -> Rect | None:
             if height < min_side or not MIN_ASPECT <= width / height <= MAX_ASPECT:
                 continue
             # Both side borders must run along most of the height.
-            if min(min(ly1, bottom) - max(ly0, top), min(ry1, bottom) - max(ry0, top))                     < V_EDGE_COVER * height:
+            cover = min(min(ly1, bottom) - max(ly0, top), min(ry1, bottom) - max(ry0, top))
+            if cover < V_EDGE_COVER * height:
+                continue
+            # ... and start and end near the corners: a long browser border
+            # (tab strip, side panel) must not stretch the stream upwards.
+            slack = V_EDGE_END_SLACK * height
+            if max(ly0, ry0) - top > slack or bottom - min(ly1, ry1) > slack:
                 continue
             if best is None or width * height > best.width * best.height:
                 best = Rect(xl + 1, top + 1, width - 2, height - 2)
@@ -123,6 +130,7 @@ class PhoneWindow:
         self.stream: Rect | None = None      # in client coordinates of the browser
         self.client_size: tuple[int, int] | None = None
         self.last_locate = 0.0
+        self.candidate: Rect | None = None  # different rectangle seen once
         self._sct = (getattr(mss, "MSS", None) or mss.mss)()
 
     # -- window -------------------------------------------------------------
@@ -180,8 +188,18 @@ class PhoneWindow:
             found = locate_stream(full)
             self.last_locate = now
             self.client_size = full.size
-            if found is not None:
+            if found is not None and (self.stream is None or found == self.stream):
                 self.stream = found
+                self.candidate = None
+            elif found is not None:
+                # A different rectangle replaces the known one only when the
+                # next check finds it again (one odd frame must not move it).
+                if found == self.candidate:
+                    self.stream = found
+                    self.candidate = None
+                else:
+                    self.candidate = found
+                    self.last_locate = 0.0  # check again on the next frame
         if self.stream is None:
             return None, full
         return full.crop(self.stream.box), full
