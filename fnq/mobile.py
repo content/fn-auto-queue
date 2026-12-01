@@ -44,6 +44,12 @@ log = ui.log
 TAG = "[bold bright_magenta]Mobile[/] "
 LOG_MAX_BYTES = 5_000_000  # mobile.log size before it is rotated
 STREAM_TARGET_H = 900  # OCR upscale so the stream is about this tall
+OCR_RETRY_BELOW = 2  # fewer OCR lines than this: read again one scale up
+# Noisy readings ("Connecting." comes and goes on the loading screen, a lobby
+# frame OCR misses): a change to one of these states is logged only after this
+# many checks in a row.
+QUIET_STATES = {"OTHER", "LOADING"}
+STATE_CONFIRM_CHECKS = 2
 LEAVE_TIMEOUT_SEC = 45.0  # give up one leave attempt after this long
 MATCH_CHECKS_BEFORE_LEAVE = 2  # in-match checks in a row before the PC hint is used
 # PC bot states (fnq.vision.State names) that mean "the PC bot is in a match".
@@ -56,8 +62,20 @@ def ocr_scale(frame: Image.Image) -> int:
 
 
 def read_frame(ocr: OcrReader, frame: Image.Image) -> list[OcrLine]:
-    """OCR the whole stream; boxes are in stream coordinates."""
-    return ocr.read(frame, scale=ocr_scale(frame))
+    """OCR the whole stream; boxes are in stream coordinates.
+
+    Windows OCR sometimes returns nothing for a clear frame at one size (a
+    lobby with big CANCEL / BATTLE ROYALE text read as []), and the same frame
+    one pixel smaller or one scale up reads fine. Grayscale fails less often;
+    a nearly empty result is read again one scale up. On the debug frames of a
+    1.5 h run this cut missed screens from 25 to 1 of 402."""
+    scale = ocr_scale(frame)
+    lines = ocr.read(frame, scale=scale, gray=True)
+    if len(lines) < OCR_RETRY_BELOW and scale < 4:
+        retry = ocr.read(frame, scale=scale + 1, gray=True)
+        if len(retry) > len(lines):
+            lines = retry
+    return lines
 
 
 def describe(lines: list[OcrLine]) -> list[str]:
@@ -81,6 +99,8 @@ class MobileBot:
         self.log_path = self.dbg.dir / "mobile.log" if self.dbg.enabled else None
         self.ocr: OcrReader | None = None  # created in the bot's own thread
         self.state: MState | None = None
+        self.pending: MState | None = None  # quiet state waiting for confirmation
+        self.pending_checks = 0
         self.last_record = 0.0
         self.last_click = 0.0
         self.seen_window: bool | None = None
@@ -154,8 +174,18 @@ class MobileBot:
 
     # -- state ------------------------------------------------------------
     def set_state(self, state: MState, frame: Image.Image | None, info: list[str]) -> None:
+        """Log and save a frame on a state change. Changes to OTHER / LOADING
+        wait for STATE_CONFIRM_CHECKS readings in a row (see QUIET_STATES)."""
         if state == self.state:
+            self.pending, self.pending_checks = None, 0
             return
+        if state.name in QUIET_STATES:
+            if state != self.pending:
+                self.pending, self.pending_checks = state, 0
+            self.pending_checks += 1
+            if self.pending_checks < STATE_CONFIRM_CHECKS:
+                return
+        self.pending, self.pending_checks = None, 0
         self.log(state.value, "state")
         self.dbg.save(frame, f"state_{state.name}", info)
         self.state = state
@@ -212,10 +242,12 @@ class MobileBot:
         in_match = st in (MState.OTHER, MState.SPECTATING, MState.MENU)
         self.match_checks = self.match_checks + 1 if in_match else 0
         if st in LOBBY_MSTATES or st == MState.LOADING:
-            if self.leave_until:
-                self.log("Back in the lobby.", "ok")
-            self.leave_until = 0.0
             self.pc_left_at = None
+        # Only a lobby ends a leave: LOADING also shows when the battle bus
+        # starts, while the phone is still in the match.
+        if st in LOBBY_MSTATES and self.leave_until:
+            self.log("Back in the lobby.", "ok")
+            self.leave_until = 0.0
 
         if st == MState.ERROR_DIALOG:
             self.dbg.dump_ring("error_dialog")
