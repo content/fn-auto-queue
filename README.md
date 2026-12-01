@@ -162,7 +162,8 @@ because OCR often mangles accented letters and the Fortnite font.
 
 ## Debug screenshots
 
-With `debug_screenshots` on (default), each run writes to `debug/<date_time>/`: a PNG of
+With `debug_screenshots` on (default), each run writes to `debug/<date_time>/` (only the
+newest `debug_keep_runs` run folders are kept, older ones are deleted at start): a PNG of
 the game area plus a `.txt` with the OCR text and tracker scores, for:
 
 - every state change and READY click,
@@ -201,6 +202,7 @@ Replay a run offline:
 | `target_absent_after_bus_sec` | 5 | Leave when the target is still not in the squad list this many seconds after the battle bus |
 | `leave_when_target_dead` | true | Target eliminated (red name, reboot timer) but still in the match: `true` leaves, `false` stays until the target's row disappears (the target left) |
 | `debug_screenshots` | true | Save debug screenshots into `debug/` |
+| `debug_keep_runs` | 5 | Keep only the newest this many run folders in `debug/`; older ones are deleted at start (`0` = keep all) |
 | `name_match_threshold` | 0.75 | Fuzzy name match score (0–1) |
 | `ready_click_cooldown_sec` | 4.0 | Minimum time between READY clicks |
 | `skip_press_cooldown_sec` | 1.5 | Minimum time between SPACE rounds on the placement screen |
@@ -452,6 +454,8 @@ Mobile debug works like the PC debug screenshots, in its own folder
 
 - Every saved frame is a PNG of the phone stream plus a `.txt` file with the same name:
   the stream rectangle, the detection details and every OCR line with its position.
+- Only the newest `mobile_debug_keep_runs` run folders (default 5) are kept; older ones
+  are deleted when a new run starts.
 - Frames are saved every `mobile_record_sec` seconds (`sample_*`), on every state change
   (`state_*`) and on every tap (`tap_*`). On an error dialog, a leave start and a failed
   leave, the last 15 frames before it are written too (`*_histNN`).
@@ -481,6 +485,7 @@ Test detection on saved stream frames:
 | `mobile_alert_sitting_out_sec` | `900.0` | Ring when sitting out this long (`0` = off) |
 | `mobile_debug_screenshots` | `true` | Save mobile debug frames and `mobile.log` |
 | `mobile_debug_max_files` | `2000` | Mobile frames kept; the oldest are deleted first |
+| `mobile_debug_keep_runs` | `5` | Newest run folders kept in `debug/mobile/` (`0` = keep all) |
 
 ## Testing detection on screenshots
 

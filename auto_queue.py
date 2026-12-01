@@ -72,6 +72,8 @@ DEFAULT_CONFIG = {
     "move_window_to_origin": True,
     # Save screenshots of important events into debug/<run>/.
     "debug_screenshots": True,
+    # Keep only the newest this many run folders in debug/ (0 = keep all).
+    "debug_keep_runs": 5,
     # Telegram alerts: a second account (the caller) messages and rings the
     # callee. api_id / api_hash come from https://my.telegram.org.
     "telegram_enabled": False,
@@ -143,6 +145,7 @@ DEFAULT_CONFIG = {
     # Mobile debug: frames (PNG + .txt) and mobile.log in debug/mobile/<run>/.
     "mobile_debug_screenshots": True,
     "mobile_debug_max_files": 2000,  # frames kept; the oldest are deleted first
+    "mobile_debug_keep_runs": 5,  # newest run folders kept in debug/mobile/ (0 = all)
     # Look for a new version on GitHub this often while running. When one is
     # found, the bot restarts outside a match (run.bat pulls and starts it).
     "auto_update": True,
@@ -225,7 +228,8 @@ class Bot:
         self.vision = Vision(self.ocr)
         self.win = GameWindow()
         self.tracker = make_tracker(cfg, target)
-        self.dbg = DebugRecorder(DEBUG_DIR, cfg["debug_screenshots"])
+        self.dbg = DebugRecorder(DEBUG_DIR, cfg["debug_screenshots"],
+                                 keep_runs=cfg["debug_keep_runs"])
         self.state: State | None = None
         self.last_ready_click = 0.0
         self.last_recap_click = 0.0

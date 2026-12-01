@@ -4,28 +4,52 @@ Each run gets its own folder: debug/<YYYYmmdd_HHMMSS>/. Every saved frame is a
 PNG of the game client area plus a .txt file with the same name holding the
 detection and tracker details. The PNGs can be fed back into
 `auto_queue.py --test` to reproduce a decision.
+
+Only the newest `keep_runs` run folders are kept: older ones are deleted when
+a new run starts, so the folder cannot fill the disk over many runs.
 """
 
 from __future__ import annotations
 
+import re
+import shutil
 import time
 from collections import deque
 from pathlib import Path
 
 from PIL import Image
 
+RUN_DIR = re.compile(r"\d{8}_\d{6}")  # debug/<YYYYmmdd_HHMMSS>
+
+
+def prune_runs(base_dir: Path, keep: int) -> list[str]:
+    """Delete all but the newest `keep` run folders in `base_dir` (keep <= 0
+    keeps all). Other folders (debug/mobile) are never touched. Returns the
+    names of the deleted folders."""
+    if keep <= 0 or not base_dir.is_dir():
+        return []
+    runs = sorted(d.name for d in base_dir.iterdir() if d.is_dir() and RUN_DIR.fullmatch(d.name))
+    deleted = []
+    for name in runs[:-keep]:
+        shutil.rmtree(base_dir / name, ignore_errors=True)
+        deleted.append(name)
+    return deleted
+
 
 class DebugRecorder:
     def __init__(self, base_dir: Path, enabled: bool, max_files: int = 2000,
-                 ring_size: int = 15) -> None:
+                 ring_size: int = 15, keep_runs: int = 0) -> None:
         self.enabled = enabled
         self.max_files = max_files
         self.written: deque[str] = deque()
         self.ring: deque[tuple[float, Image.Image, list[str]]] = deque(maxlen=ring_size)
         self.last_by_tag: dict[str, float] = {}
         self.dir = base_dir / time.strftime("%Y%m%d_%H%M%S")
+        self.pruned: list[str] = []
         if enabled:
             self.dir.mkdir(parents=True, exist_ok=True)
+            # The new folder counts as one of the kept runs.
+            self.pruned = prune_runs(base_dir, keep_runs)
 
     def _write(self, ts: float, frame: Image.Image, tag: str, info: list[str]) -> None:
         # Rotate: once the cap is reached, drop the oldest frames so the

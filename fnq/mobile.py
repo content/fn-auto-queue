@@ -95,7 +95,8 @@ class MobileBot:
         self.ring_cb = ring
         self.phone = PhoneWindow(cfg["mobile_window_title"], cfg["mobile_relocate_sec"])
         self.dbg = DebugRecorder(debug_dir / "mobile", cfg["mobile_debug_screenshots"],
-                                 max_files=cfg["mobile_debug_max_files"])
+                                 max_files=cfg["mobile_debug_max_files"],
+                                 keep_runs=cfg["mobile_debug_keep_runs"])
         self.log_path = self.dbg.dir / "mobile.log" if self.dbg.enabled else None
         self.ocr: OcrReader | None = None  # created in the bot's own thread
         self.state: MState | None = None
