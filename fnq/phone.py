@@ -35,6 +35,8 @@ V_EDGE_COVER = 0.6      # share of the height each side border must cover
 V_EDGE_END_SLACK = 0.15  # side borders start / end at most this share of the height from the corners
 MIN_ASPECT, MAX_ASPECT = 1.3, 2.8  # landscape stream (phones are about 2.0 - 2.3)
 MIN_WIDTH_SHARE = 0.25  # stream at least this share of the browser width
+SAME_TOL = 3            # rectangles this close (px per side) are the same stream
+INSIDE_CONFIRM = 4      # relocation checks a smaller rectangle inside the stream must pass
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,17 @@ class Rect:
 
     def __str__(self) -> str:
         return f"{self.width}x{self.height} at ({self.left}, {self.top})"
+
+    def same(self, other: Rect | None, tol: int = SAME_TOL) -> bool:
+        """Same rectangle, up to `tol` px of jitter on each side."""
+        return other is not None and all(
+            abs(a - b) <= tol for a, b in zip(self.box, other.box))
+
+    def inside(self, other: Rect, tol: int = SAME_TOL) -> bool:
+        """This rectangle lies within `other` (with `tol` px slack)."""
+        l, t, r, b = self.box
+        ol, ot, orr, ob = other.box
+        return l >= ol - tol and t >= ot - tol and r <= orr + tol and b <= ob + tol
 
 
 def _runs(mask: np.ndarray, min_len: int, gap: int = EDGE_GAP) -> list[tuple[int, int]]:
@@ -150,6 +163,7 @@ class PhoneWindow:
         self.client_size: tuple[int, int] | None = None
         self.last_locate = 0.0
         self.candidate: Rect | None = None  # different rectangle seen once
+        self.candidate_hits = 0
         self._sct = (getattr(mss, "MSS", None) or mss.mss)()
 
     # -- window -------------------------------------------------------------
@@ -204,26 +218,48 @@ class PhoneWindow:
                 or now - self.last_locate > self.relocate_sec):
             if full.size != self.client_size:
                 self.stream = None
-            found = locate_stream(full)
             self.last_locate = now
             self.client_size = full.size
-            if found is not None and (self.stream is None or found == self.stream):
-                self.stream = found
-                self.candidate = None
-            elif found is not None and has_borders(full, self.stream):
-                self.candidate = None  # the known stream is still there
-            elif found is not None:
-                # A different rectangle replaces the known one only when the
-                # next check finds it again (one odd frame must not move it).
-                if found == self.candidate:
-                    self.stream = found
-                    self.candidate = None
-                else:
-                    self.candidate = found
-                    self.last_locate = 0.0  # check again on the next frame
+            self._update_stream(full, locate_stream(full))
         if self.stream is None:
             return None, full
         return full.crop(self.stream.box), full
+
+    def _update_stream(self, full: Image.Image, found: Rect | None) -> None:
+        """Decide whether a located rectangle replaces the known stream.
+
+        - Nothing found (dark frame): keep the known stream.
+        - Same rectangle (1-2 px jitter included): keep it.
+        - A smaller rectangle inside the stream is usually game content with
+          straight edges (match start: 476x202 in the middle of a 954x441
+          stream). It replaces the stream only after INSIDE_CONFIRM checks in
+          a row, one relocation apart, while the stream borders stay gone.
+        - Another rectangle (larger, or elsewhere) replaces it when the next
+          frame finds it again; one odd frame must not move it. A rectangle
+          elsewhere is ignored while the stream borders are still sharp.
+        """
+        if found is None:
+            return
+        if self.stream is None or found.same(self.stream):
+            if self.stream is None:
+                self.stream = found
+            self.candidate, self.candidate_hits = None, 0
+            return
+        inner = found.inside(self.stream)
+        outer = self.stream.inside(found)
+        if (inner or not outer) and has_borders(full, self.stream):
+            self.candidate, self.candidate_hits = None, 0  # the known stream is still there
+            return
+        if found.same(self.candidate):
+            self.candidate_hits += 1
+        else:
+            self.candidate, self.candidate_hits = found, 1
+        needed = INSIDE_CONFIRM if inner else 2
+        if self.candidate_hits >= needed:
+            self.stream = found
+            self.candidate, self.candidate_hits = None, 0
+        elif not inner:
+            self.last_locate = 0.0  # check again on the next frame
 
     def screen_point(self, x: float, y: float) -> tuple[int, int] | None:
         """Screen coordinates of stream point (x, y)."""
