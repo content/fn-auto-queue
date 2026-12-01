@@ -27,6 +27,7 @@ from fnq.notify import TelegramCaller, make_caller
 from fnq.party import PartyActions, PartyInfo, SocialReader, name_matches
 from fnq.relay import Relay, make_relay
 from fnq.restart import GameRestarter
+from fnq.summary import Summary, pc_category
 from fnq.watchdog import Watchdog
 from fnq.ocr import OcrReader, find_line, normalize
 from fnq.tracker import MatchTracker, Verdict
@@ -150,6 +151,9 @@ DEFAULT_CONFIG = {
     # found, the bot restarts outside a match (run.bat pulls and starts it).
     "auto_update": True,
     "auto_update_check_sec": 15.0,
+    # Telegram message with what happened (matches, leaves, errors, alerts,
+    # time in match / lobby) this often; 0 = off. Needs telegram_enabled.
+    "summary_interval_sec": 3600.0,
 }
 STOP_KEY = 0x77  # VK_F8
 INVITE_KEY = 0x76  # VK_F7: invite the saved party members now
@@ -240,6 +244,7 @@ class Bot:
         self.status: ui.StatusBar | None = None
         self.caller: TelegramCaller | None = None  # Telegram alerts, None when off
         self.relay: Relay | None = None  # party invite room, None when off
+        self.summary: Summary | None = None  # periodic Telegram summary, None when off
         self.party = PartyActions(self.win, self.vision, self.dbg, sleep_checked,
                                   cfg["name_match_threshold"])
         self.last_party_check = 0.0
@@ -263,6 +268,8 @@ class Bot:
     def ring(self, text: str, image: Image.Image | None = None):
         """Telegram message (with an optional screenshot) and call. Returns the
         pending Future, or None when Telegram is off."""
+        if self.summary:
+            self.summary.alert(text)
         if self.caller:
             return self.caller.ring(text, image)
         return None
@@ -306,6 +313,7 @@ class Bot:
         self.dbg.save(frame, "battle_bus", info + [reason])
         self.bus_seen = True
         self.bus_seen_at = now
+        self.count("match")
         self.tracker.reset()  # forget anything seen on the pregame island
         return True
 
@@ -329,12 +337,22 @@ class Bot:
         log(state.value, "state")
         self.dbg.save(frame, f"state_{state.name}", debug)
         self.state = state
+        self.count_screen(state)
         if state != State.INGAME and state not in (State.UNKNOWN,):
             if self.tracker.armed:
                 log("Match over / back in lobby: target watch reset.", "info")
             self.tracker.reset()
             self.reset_bus_gate()
             self.dbg.clear_ring()
+
+    def count(self, key: str) -> None:
+        """Count an event for the periodic summary."""
+        if self.summary:
+            self.summary.count("PC", key)
+
+    def count_screen(self, state: State) -> None:
+        if self.summary:
+            self.summary.screen("PC", pc_category(state.name))
 
     # -- main loop --------------------------------------------------------
     def run(self) -> bool:
@@ -494,6 +512,7 @@ class Bot:
             return
         self.restart_busy = busy
         if busy:
+            self.count("game_restart")
             self.report_status("restarting", "Fortnite crashed")
         else:
             self.report_status("back", "Fortnite restarted")
@@ -659,6 +678,7 @@ class Bot:
                 self.win.click(*det.continue_click)
                 self.last_recap_click = time.time()
                 self.watchdog.error_dialog(self.last_recap_click)
+                self.count("error_dialog")
         elif det.state == State.PLACEMENT:
             if time.time() - self.last_skip_press >= self.cfg["skip_press_cooldown_sec"]:
                 log(f"Placement screen - pressing SPACE x{det.skip_presses}", "action")
@@ -717,6 +737,7 @@ class Bot:
         self.dbg.save(frame, "click_ready", det.debug + [f"click {det.ready_click}"])
         self.win.click(*det.ready_click)
         self.last_ready_click = time.time()
+        self.count("ready")
         self.set_sitting_out(False, "clicked READY")
 
     def track(self, frame: Image.Image, lines, now: float) -> Verdict:
@@ -767,6 +788,7 @@ class Bot:
         self.dbg.dump_ring("before_leave")
         if self.leave_match():
             self.last_leave_at = time.time()
+            self.count("leave")
             if self.status:
                 self.status.update(leaves=self.status.leaves + 1)
             # Wait for the next bus again, so the frames shown until the match
@@ -775,6 +797,7 @@ class Bot:
         else:
             frame = self.win.capture()
             self.dbg.save(frame, "leave_failed", [])
+            self.count("leave_failed")
             self.watchdog.leave_failed(frame)
         self.tracker.reset()
 
@@ -828,7 +851,9 @@ def run(cfg: dict, resume: bool = False) -> bool:
     bot.caller = make_caller(cfg, TELEGRAM_SESSION)
     bot.relay = make_relay(cfg, target)
     bot.updater = UpdateChecker.create(ROOT, cfg, log)
-    phone = (mobile.start_thread(cfg, DEBUG_DIR, pc_state=lambda: bot.state, ring=bot.ring)
+    bot.summary = make_summary(cfg, bot.caller)
+    phone = (mobile.start_thread(cfg, DEBUG_DIR, pc_state=lambda: bot.state, ring=bot.ring,
+                                 summary=bot.summary)
              if cfg["mobile_enabled"] else None)
     ui.info_panel([
         ("Target", f"[bold bright_yellow]{target}[/]"),
@@ -839,6 +864,8 @@ def run(cfg: dict, resume: bool = False) -> bool:
                               else "stay until the target leaves"),
         ("Debug", str(bot.dbg.dir) if bot.dbg.enabled else "off"),
         ("Telegram", f"calls {cfg['telegram_callee']}" if bot.caller else "off"),
+        ("Summary", f"Telegram message every {cfg['summary_interval_sec'] / 60:g} min"
+                    if bot.summary else "off"),
         ("Invite relay", (f"room of {target}"
                           + (" (signed with relay_secret)" if bot.relay.secret else "")
                           if bot.relay else "off")),
@@ -870,12 +897,24 @@ def run(cfg: dict, resume: bool = False) -> bool:
                 pass
         raise
     finally:
+        if bot.summary:
+            bot.summary.stop()
         if bot.updater:
             bot.updater.stop()
         if bot.caller:
             bot.caller.stop()
         if bot.relay:
             bot.relay.stop()
+
+
+def make_summary(cfg: dict, caller: TelegramCaller | None,
+                 sources: tuple[str, ...] = ("PC", "Phone")) -> Summary | None:
+    """Periodic Telegram summary; None when Telegram or the summary is off."""
+    if not caller or cfg["summary_interval_sec"] <= 0:
+        return None
+    summary = Summary(cfg["summary_interval_sec"], caller.message, sources)
+    summary.start()
+    return summary
 
 
 def mobile_only(cfg: dict) -> None:
@@ -887,10 +926,18 @@ def mobile_only(cfg: dict) -> None:
         ("Stop", "F8 or Ctrl+C"),
     ])
     caller = make_caller(cfg, TELEGRAM_SESSION)
+    summary = make_summary(cfg, caller, sources=("Phone",))
+
+    def ring(text: str, image: Image.Image | None = None):
+        if summary:
+            summary.alert(text)
+        return caller.ring(text, image) if caller else None
+
     try:
-        mobile.MobileBot(cfg, DEBUG_DIR, sleep_checked,
-                         ring=caller.ring if caller else None).run()
+        mobile.MobileBot(cfg, DEBUG_DIR, sleep_checked, ring=ring, summary=summary).run()
     finally:
+        if summary:
+            summary.stop()
         if caller:
             caller.stop()
 

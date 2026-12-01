@@ -39,6 +39,7 @@ from .debug import DebugRecorder
 from .mobile_vision import LOBBY_MSTATES, MDetection, MState, detect, find_menu_icons
 from .ocr import OcrLine, OcrReader
 from .phone import PhoneWindow
+from .summary import Summary, phone_category
 
 log = ui.log
 TAG = "[bold bright_magenta]Mobile[/] "
@@ -86,10 +87,14 @@ class MobileBot:
     def __init__(self, cfg: dict, debug_dir: Path,
                  sleep: Callable[[float], None] = time.sleep,
                  pc_state: Callable[[], object] | None = None,
-                 ring: Callable[..., object] | None = None) -> None:
+                 ring: Callable[..., object] | None = None,
+                 summary: Summary | None = None) -> None:
         """`pc_state`: returns the PC bot's current fnq.vision.State (or None).
-        `ring`: Telegram alert callback ring(text, image)."""
+        `ring`: Telegram alert callback ring(text, image).
+        `summary`: periodic summary that counts the phone's events."""
         self.cfg = cfg
+        self.summary = summary
+        self.last_place = ""  # last lobby / match screen kind, to count matches
         self.sleep = sleep
         self.pc_state = pc_state
         self.ring_cb = ring
@@ -190,6 +195,23 @@ class MobileBot:
         self.log(state.value, "state")
         self.dbg.save(frame, f"state_{state.name}", info)
         self.state = state
+        self.count_screen(state)
+
+    def count(self, key: str) -> None:
+        if self.summary:
+            self.summary.count("Phone", key)
+
+    def count_screen(self, state: MState) -> None:
+        """Summary time per screen kind; a match starts on the first match
+        screen after a lobby (loading screens and dialogs in between)."""
+        if not self.summary:
+            return
+        place = phone_category(state.name)
+        self.summary.screen("Phone", place)
+        if place == "match" and self.last_place in ("lobby", "sitting out"):
+            self.count("match")
+        if place != "other":
+            self.last_place = place
 
     def watch_pc(self, now: float) -> None:
         """Remember when the PC bot came back from a match to the lobby."""
@@ -249,19 +271,22 @@ class MobileBot:
         if st in LOBBY_MSTATES and self.leave_until:
             self.log("Back in the lobby.", "ok")
             self.leave_until = 0.0
+            self.count("leave")
 
         if st == MState.ERROR_DIALOG:
             self.dbg.dump_ring("error_dialog")
             if self.tap(frame, det.click, det.label, info, now):
                 self.count_error(frame, now)
+                self.count("error_dialog")
         elif st in (MState.STILL_HERE, MState.REWARD, MState.TAP_CONTINUE, MState.RECAP,
                     MState.CONFIRM_LEAVE, MState.SURVEY) or (st == MState.LOBBY and det.click):
             self.tap(frame, det.click, det.label, info, now)
         elif st == MState.LOBBY_NOT_READY:
             delay = self.cfg["mobile_ready_delay_sec"]
-            if self.not_ready_since is not None and now - self.not_ready_since >= delay:
-                self.tap(frame, det.click, f"READY (not ready for {delay:g} s)", info, now,
-                         cooldown=max(5.0, self.cfg["mobile_click_cooldown_sec"]))
+            if (self.not_ready_since is not None and now - self.not_ready_since >= delay
+                    and self.tap(frame, det.click, f"READY (not ready for {delay:g} s)", info, now,
+                                 cooldown=max(5.0, self.cfg["mobile_click_cooldown_sec"]))):
+                self.count("ready")
         elif in_match:
             self.check_leave(frame, det, now, info)
 
@@ -325,6 +350,7 @@ class MobileBot:
             self.leave_until = 0.0
             self.dbg.save(frame, "leave_failed", info)
             self.dbg.dump_ring("leave_failed")
+            self.count("leave_failed")
             self.ring(f"could not leave the match ({self.leave_reason}).", frame)
             return
         if det.leave_click:
@@ -347,9 +373,10 @@ class MobileBot:
 
 
 def start_thread(cfg: dict, debug_dir: Path, pc_state: Callable[[], object] | None = None,
-                 ring: Callable[..., object] | None = None) -> MobileBot:
+                 ring: Callable[..., object] | None = None,
+                 summary: Summary | None = None) -> MobileBot:
     """Run the mobile bot in a daemon thread next to the PC bot."""
-    bot = MobileBot(cfg, debug_dir, pc_state=pc_state, ring=ring)
+    bot = MobileBot(cfg, debug_dir, pc_state=pc_state, ring=ring, summary=summary)
     threading.Thread(target=bot.run, name="mobile", daemon=True).start()
     return bot
 

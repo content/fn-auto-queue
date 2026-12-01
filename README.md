@@ -228,6 +228,7 @@ Replay a run offline:
 | `telegram_phone` | – | Phone number of the caller account, for example `+36301234567`; asked at login when empty |
 | `telegram_callee` | – | `@username` of the account that gets the message and the call |
 | `telegram_ring_seconds` | 45 | Hang up an unanswered call after this many seconds |
+| `summary_interval_sec` | 3600 | Send a [summary](#summary) message this often (`0` = off) |
 | `relay_enabled` | true | Party invites between bots (see [Party invite relay](#party-invite-relay)); the room is the target name |
 | `relay_server` | `https://ntfy.sh` | ntfy server that carries the room messages |
 | `relay_max_age_sec` | 120 | Ignore room messages older than this (measured on the ntfy server clock) |
@@ -276,6 +277,25 @@ This needs a **second Telegram account** (the *caller*), because an account cann
 itself. The call has no sound: it only makes the phone ring, and the message explains why.
 Alerts come from the [crash restart](#crash-restart) and the [watchdog](#watchdog).
 Every call message has a screenshot of the game window.
+
+### Summary
+
+With Telegram on, the caller also sends a message (no call) every
+`summary_interval_sec` seconds (default 1 hour) with what happened since the last one:
+
+```
+fn-auto-queue: last 60m (running 3h 05m)
+PC: 4 matches, 4 leaves, 5 READY clicks, 1 error dialog
+  time: match 64%, lobby 31%, other 5%
+Phone: 4 matches, 3 leaves, 2 error dialogs
+  time: match 58%, lobby 40%, other 2%
+Alerts: 1
+  - Mobile: could not leave the match (spectating).
+```
+
+A match counts once the battle bus is seen (PC) or on the first match screen after a
+lobby (phone). Leaves, failed leaves, READY clicks, error dialogs, game restarts and
+alerts (each call) are counted. `--mobile-only` sends a summary of the phone alone.
 
 ## Watchdog
 
