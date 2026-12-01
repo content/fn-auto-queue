@@ -14,7 +14,7 @@ from enum import Enum
 import numpy as np
 from PIL import Image
 
-from .ocr import OcrLine, find_line, normalize
+from .ocr import OcrLine, find_line, normalize, similarity
 
 
 class MState(Enum):
@@ -44,13 +44,22 @@ LOBBY_WORDS = ("CHAT", "EMOTE", "BACK", "PLAY")
 LOBBY_MIN_WORDS = 2
 MODE_WORDS = ("BATTLE ROYALE", "ZERO BUILD", "SQUAD", "WAITING FOR PLAYERS", "FINDING SERVER")
 DISMISS_BUTTONS = ("GOT IT",)  # notices over the lobby ("New Gizmo Available")
-LOADING_WORDS = ("CONNECTING", "LOADING")
+LOADING_WORDS = ("CONNECTING", "LOADING")  # anywhere, strict match
+LOADING_TAIL = "NECTING"  # "Connecting." bottom left, start often cut
+LOADING_MAX_X, LOADING_MIN_Y = 0.3, 0.5  # its area, as shares of the stream
+LOADING_MAX_LINES = 5  # loading screens hold little text besides it
 # Error / problem dialogs, and the Android "app isn't responding" dialog.
 ERROR_WORDS = ("THERE WAS A PROBLEM", "PROBLEM", "ERROR", "DISCONNECTED", "CONNECTION LOST",
                "UNABLE TO", "FAILED", "TIMED OUT", "KICKED", "SERVERS", "TRY AGAIN LATER")
 ERROR_BUTTONS = ("RECONNECT", "RETRY", "TRY AGAIN", "CONTINUE", "OK", "CLOSE")
 ANR_WORDS = ("ISN'T RESPONDING", "NOT RESPONDING")
-SPECTATE_WORDS = ("SPECTATING", "NOW SPECTATING")
+SPECTATE_WORD = "SPECTATING"
+# Kill feed "<name> is now spectating you": a teammate watches the phone, so
+# the phone player is still alive.
+SPECTATED_WORDS = "SPECTATING YOU"
+# The Social panel (menu) lists party members with CHAT / EMOTE words, so it
+# must not read as the lobby.
+SOCIAL_PANEL_WORDS = ("PARTY MEMBERS", "GAME MEMBERS", "ALLOW MICROPHONE")
 SITTING_OUT_WORDS = ("SITTING OUT",)
 PARTY_IN_MATCH_WORDS = ("WATCH", "SPECTATE")
 LEAVE_ITEMS = ("RETURN TO LOBBY", "LEAVE MATCH", "LEAVE GAME", "QUIT MATCH")
@@ -107,6 +116,36 @@ def _around(frame: Image.Image, line: OcrLine) -> list[tuple[int, int, int]]:
         y = min(max(0, round(y)), frame.height - 1)
         out.append(frame.getpixel((x, y))[:3])
     return out
+
+
+def _spectating(lines: list[OcrLine]) -> OcrLine | None:
+    """The spectating banner. The whole word must be there: a short line such
+    as "Seating" (OCR of "Searching") scores 0.82 against SPECTATING. Lines
+    with "spectating you" are the kill feed, not the phone spectating."""
+    target, own = normalize(SPECTATE_WORD), normalize(SPECTATED_WORDS)
+    for line in lines:
+        if (len(line.norm) >= len(target) - 1 and similarity(target, line.norm) >= 0.8
+                and similarity(own, line.norm) < 0.85):
+            return line
+    return None
+
+
+def _loading(frame: Image.Image, lines: list[OcrLine]) -> OcrLine | None:
+    """"Connecting." bottom left of the loading screens. Its start is often
+    cut ("nectin", "myecting"), so the tail is matched loosely, but only as a
+    short line in the lower-left part of a nearly empty screen: in a match the
+    quest "Collect Map" reads as "0 Conect Map" among many HUD lines. The area
+    is wide because Windows OCR sometimes reports boxes at 2/3 of their place."""
+    w, h = frame.size
+    tail = normalize(LOADING_TAIL)
+    if len(lines) <= LOADING_MAX_LINES:
+        for line in lines:
+            cx, cy = line.center
+            if (cx < w * LOADING_MAX_X and cy > h * LOADING_MIN_Y
+                    and 4 <= len(line.norm) <= len(tail) + 6
+                    and similarity(tail, line.norm) >= 0.6):
+                return line
+    return _any(lines, LOADING_WORDS, 0.9)
 
 
 def is_yellow(px) -> bool:
@@ -214,6 +253,12 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
             if btn:
                 return MDetection(MState.CONFIRM_LEAVE, _center(btn), b, debug=dbg)
 
+    social = _any(lines, SOCIAL_PANEL_WORDS, 0.8)
+    if social:
+        leave = _any(lines, LEAVE_ITEMS, 0.8)
+        dbg.append(f"social panel: {social.text!r}")
+        return MDetection(MState.MENU, leave_click=_center(leave) if leave else None, debug=dbg)
+
     lobby_hits = [w for w in LOBBY_WORDS if _button(lines, w, 0.75, slack=2)]
     button = _button(lines, "READY", 0.8, slack=2) or _button(lines, "CANCEL", 0.8, slack=2)
     mode = _any(lines, MODE_WORDS, 0.8)
@@ -222,8 +267,9 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
     if len(lobby_hits) >= LOBBY_MIN_WORDS or (button and mode):
         return _detect_lobby(frame, lines, dbg)
 
-    # "Connecting." bottom left of the loading screens ("tnecting" when cut).
-    if _any(lines, LOADING_WORDS, 0.7):
+    loading = _loading(frame, lines)
+    if loading:
+        dbg.append(f"loading: {loading.text!r}")
         return MDetection(MState.LOADING, debug=dbg)
 
     claim = _button(lines, "CLAIM", 0.85, slack=4)  # "CLAIM" / "CLAIM ALL"
@@ -244,7 +290,7 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
         dbg.append(f"menu words: {menu_hits}")
         return MDetection(MState.MENU, leave_click=leave_click, debug=dbg)
 
-    if _any(lines, SPECTATE_WORDS, 0.8):
+    if _spectating(lines):
         return MDetection(MState.SPECTATING, debug=dbg)
 
     # A lone centred CONTINUE (match end screens, notices).
