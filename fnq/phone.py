@@ -120,6 +120,25 @@ def locate_stream(img: Image.Image) -> Rect | None:
     return best
 
 
+def has_borders(img: Image.Image, rect: Rect) -> bool:
+    """Both side borders of `rect` are still sharp edges along most of its
+    height. A blurry frame after a stream hiccup can show a smaller rectangle
+    inside the stream (433x226 in its top-left corner); the stream itself
+    still has its borders then and must stay."""
+    a = np.asarray(img.convert("RGB"), dtype=np.int16)
+    h, w, _ = a.shape
+    x0, x1 = rect.left - 1, rect.left + rect.width  # border columns (edge at x + 1)
+    y0, y1 = max(0, rect.top), min(h, rect.top + rect.height)
+    if x0 < 1 or x1 + 1 >= w or y1 - y0 < 10:
+        return False
+    for x in (x0, x1):
+        cols = a[y0:y1, x - 1:x + 3]
+        step = np.abs(cols[:, 2:] - cols[:, :-2]).max(axis=2).max(axis=1) > EDGE_STEP
+        if step.mean() < V_EDGE_COVER:
+            return False
+    return True
+
+
 class PhoneWindow:
     """Browser window that shows the cloud phone stream."""
 
@@ -191,6 +210,8 @@ class PhoneWindow:
             if found is not None and (self.stream is None or found == self.stream):
                 self.stream = found
                 self.candidate = None
+            elif found is not None and has_borders(full, self.stream):
+                self.candidate = None  # the known stream is still there
             elif found is not None:
                 # A different rectangle replaces the known one only when the
                 # next check finds it again (one odd frame must not move it).
