@@ -254,7 +254,7 @@ class MobileBot:
             if self.tap(frame, det.click, det.label, info, now):
                 self.count_error(frame, now)
         elif st in (MState.STILL_HERE, MState.REWARD, MState.TAP_CONTINUE, MState.RECAP,
-                    MState.CONFIRM_LEAVE) or (st == MState.LOBBY and det.click):
+                    MState.CONFIRM_LEAVE, MState.SURVEY) or (st == MState.LOBBY and det.click):
             self.tap(frame, det.click, det.label, info, now)
         elif st == MState.LOBBY_NOT_READY:
             delay = self.cfg["mobile_ready_delay_sec"]

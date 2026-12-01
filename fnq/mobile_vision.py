@@ -31,6 +31,7 @@ class MState(Enum):
     REWARD = "Reward screen"
     TAP_CONTINUE = "Tap to continue"
     MENU = "Menu open"
+    SURVEY = "Survey"
     SPECTATING = "Spectating"
     OTHER = "In match / other"
 
@@ -68,6 +69,9 @@ PARTY_IN_MATCH_WORDS = ("WATCH", "SPECTATE")
 LEAVE_ITEMS = ("RETURN TO LOBBY", "LEAVE MATCH", "LEAVE GAME", "QUIT MATCH")
 CONFIRM_WORDS = ("ARE YOU SURE", "LEAVE MATCH?", "LEAVE THE MATCH", "QUIT")
 CONFIRM_BUTTONS = ("CONFIRM", "YES", "LEAVE")
+# "WE WANT TO HEAR FROM YOU!" rating survey after a match: tap SKIP.
+SURVEY_WORDS = ("WE WANT TO HEAR FROM YOU", "SELECT A RATING", "PROVIDING FEEDBACK IS OPTIONAL")
+SURVEY_BUTTON = "SKIP"
 MENU_WORDS = ("SOCIAL", "PARTY", "SETTINGS", "REPORT", "EMOTE", "FRIENDS")
 
 # Colours of buttons (stream compression shifts them, so a wide tolerance).
@@ -244,6 +248,14 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
             if btn and btn is not err:
                 dbg.append(f"error: {err.text!r}, button {btn.text!r}")
                 return MDetection(MState.ERROR_DIALOG, _center(btn), b, debug=dbg)
+
+    # The survey covers the lobby, and its "Ready up" party toast holds a READY.
+    survey = _any(lines, SURVEY_WORDS, 0.8)
+    if survey:
+        skip = _button(lines, SURVEY_BUTTON, 0.9, slack=1)
+        dbg.append(f"survey: {survey.text!r}, skip: {skip.text if skip else None}")
+        if skip:
+            return MDetection(MState.SURVEY, _center(skip), "SKIP (survey)", debug=dbg)
 
     if find_line(lines, "STILL HERE", 0.75):
         ready = _button(lines, "READY", 0.8)
