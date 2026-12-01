@@ -119,6 +119,10 @@ DEFAULT_CONFIG = {
     # Lobby without READY / party panel (another tab, e.g. V-bucks): click the
     # PLAY tab at most this often.
     "play_tab_cooldown_sec": 10.0,
+    # After leaving a match the game returns to the party view by itself; a
+    # PLAY tab click while the lobby still loads only costs time. No PLAY tab
+    # click for this long after a leave (READY is clicked directly).
+    "play_tab_after_leave_sec": 15.0,
     # Cloud phone (mobile Fortnite streamed in a browser tab, e.g. VMOS Cloud).
     # Off by default; `auto_queue.py --mobile-only` runs it without the PC bot.
     "mobile_enabled": False,
@@ -244,6 +248,7 @@ class Bot:
         self.sitting_out = False  # reported "sitting_out" to the room
         self.restart_busy = False  # reported "restarting" to the room
         self.last_play_click = 0.0
+        self.last_leave_at = 0.0  # time of the last successful match leave
         self.updater: UpdateChecker | None = None  # GitHub update check, None when off
         self.restarter = (GameRestarter(cfg, self.ring, self.message, sleep_checked)
                           if cfg["auto_restart"] else None)
@@ -630,7 +635,8 @@ class Bot:
                 self.click_ready(det)
         elif det.state == State.LOBBY_OTHER and det.play_click:
             # Lobby, but no READY / party panel: another tab (V-bucks, shop, ...).
-            if time.time() - self.last_play_click >= self.cfg["play_tab_cooldown_sec"]:
+            if (time.time() - self.last_play_click >= self.cfg["play_tab_cooldown_sec"]
+                    and not self.play_tab_held()):
                 log("Lobby without the party view - clicking the PLAY tab", "action")
                 self.dbg.save(frame, "click_play_tab", det.debug + [f"click {det.play_click}"])
                 self.win.click(*det.play_click)
@@ -681,10 +687,16 @@ class Bot:
             return self.tracker.armed
         return False
 
+    def play_tab_held(self) -> bool:
+        """True shortly after a match leave: the game opens the party view by
+        itself, so the PLAY tab is not clicked."""
+        return time.time() - self.last_leave_at < self.cfg["play_tab_after_leave_sec"]
+
     def click_ready(self, det: Detection) -> None:
         """Click the PLAY tab first, so READY is clicked on the party view and
-        never on another tab; then READY, if the fresh frame still shows it."""
-        if det.play_click:
+        never on another tab; then READY, if the fresh frame still shows it.
+        Shortly after a match leave the PLAY tab click is skipped."""
+        if det.play_click and not self.play_tab_held():
             self.win.click(*det.play_click)
             sleep_checked(0.6)
             frame = self.win.capture()
@@ -750,6 +762,7 @@ class Bot:
     def leave(self) -> None:
         self.dbg.dump_ring("before_leave")
         if self.leave_match():
+            self.last_leave_at = time.time()
             if self.status:
                 self.status.update(leaves=self.status.leaves + 1)
             # Wait for the next bus again, so the frames shown until the match

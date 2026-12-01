@@ -232,6 +232,7 @@ Replay a run offline:
 | `relay_secret` | "" | Shared secret, the same on every bot (empty = off): hides the room and signs every message |
 | `relay_invite_retries` | 1 | Invite a member again this often after it replied "not accepted" |
 | `play_tab_cooldown_sec` | 10 | Lobby without the party view: minimum time between PLAY tab clicks |
+| `play_tab_after_leave_sec` | 15 | No PLAY tab click for this long after a match leave; READY is clicked directly |
 | `auto_update` | true | Check GitHub for a new version while running |
 | `auto_update_check_sec` | 15 | Time between update checks (minimum 5) |
 | `relay_party_members` | [] | Last seen party members without the bot; updated by the party check |
