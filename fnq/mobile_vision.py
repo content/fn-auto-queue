@@ -57,6 +57,9 @@ SPECTATE_WORD = "SPECTATING"
 # Kill feed "<name> is now spectating you": a teammate watches the phone, so
 # the phone player is still alive.
 SPECTATED_WORDS = "SPECTATING YOU"
+# After an elimination the phone spectates with RETURN TO LOBBY bottom left and
+# READY UP FOR NEXT MATCH bottom right, often without a readable SPECTATING.
+NEXT_MATCH_WORDS = "NEXT MATCH"
 # The Social panel (menu) lists party members with CHAT / EMOTE words, so it
 # must not read as the lobby.
 SOCIAL_PANEL_WORDS = ("PARTY MEMBERS", "GAME MEMBERS", "ALLOW MICROPHONE")
@@ -280,6 +283,9 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
     leave_click = _center(leave) if leave else None
     if leave and find_line(lines, "PLAY AGAIN", 0.75):
         return MDetection(MState.RECAP, leave_click, leave.text, leave_click, debug=dbg)
+    if leave and find_line(lines, NEXT_MATCH_WORDS, 0.8):
+        dbg.append(f"spectating buttons: {leave.text!r}")
+        return MDetection(MState.SPECTATING, leave_click=leave_click, debug=dbg)
 
     tap = find_line(lines, "TAP TO CONTINUE", 0.8) or find_line(lines, "TAP ANYWHERE", 0.8)
     if tap:
