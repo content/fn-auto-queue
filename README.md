@@ -443,7 +443,9 @@ What the mobile bot does (all from OCR text and shapes, no fixed positions):
   "Are you still here?" is answered with READY. "GOT IT" notices are closed.
 - **Sitting out**: logged. READY is tapped as soon as the lobby shows it again. When it
   lasts `mobile_alert_sitting_out_sec`, Telegram rings.
-- **Spectating**, or still in a match `mobile_leave_after_pc_sec` after the PC bot left
+- **Spectating** (the `SPECTATING: <name>` banner top left, or the RETURN TO LOBBY /
+  READY UP FOR NEXT MATCH buttons; the kill feed line "<name> is now spectating you"
+  does not count), or still in a match `mobile_leave_after_pc_sec` after the PC bot left
   its match: taps the menu icon (three white bars, found by shape), then Return to lobby
   / Leave match, then confirms.
 - Match recap (RETURN TO LOBBY), reward (CLAIM) and "tap to continue" screens.

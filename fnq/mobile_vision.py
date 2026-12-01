@@ -68,9 +68,7 @@ ERROR_BUTTON_MAX_GAP = 0.04  # label rows inside the button
 ERROR_BUTTONS = ("RECONNECT", "RETRY", "TRY AGAIN", "CONTINUE", "OK", "CLOSE")
 ANR_WORDS = ("ISN'T RESPONDING", "NOT RESPONDING")
 SPECTATE_WORD = "SPECTATING"
-# Kill feed "<name> is now spectating you": a teammate watches the phone, so
-# the phone player is still alive.
-SPECTATED_WORDS = "SPECTATING YOU"
+SPECTATE_MAX_Y = 0.15  # the banner's top, as a share of the stream height
 # After an elimination the phone spectates with RETURN TO LOBBY bottom left and
 # READY UP FOR NEXT MATCH bottom right, often without a readable SPECTATING.
 NEXT_MATCH_WORDS = "NEXT MATCH"
@@ -138,14 +136,20 @@ def _around(frame: Image.Image, line: OcrLine) -> list[tuple[int, int, int]]:
     return out
 
 
-def _spectating(lines: list[OcrLine]) -> OcrLine | None:
-    """The spectating banner. The whole word must be there: a short line such
-    as "Seating" (OCR of "Searching") scores 0.82 against SPECTATING. Lines
-    with "spectating you" are the kill feed, not the phone spectating."""
-    target, own = normalize(SPECTATE_WORD), normalize(SPECTATED_WORDS)
+def _spectating(frame: Image.Image, lines: list[OcrLine]) -> OcrLine | None:
+    """The spectating banner "SPECTATING: <name>" top left, on a dark blue bar.
+    The line must start with the whole word: a short line such as "Seating"
+    (OCR of "Searching") scores 0.82 against SPECTATING, and the kill feed
+    "<name> is now spectating you" (often read as "is now spectating pu" or
+    "spec tatyg you") is a teammate watching the phone, not the phone
+    spectating. The banner is also in the top band of the stream; the kill
+    feed is in the lower half."""
+    target = normalize(SPECTATE_WORD)
+    max_y = frame.size[1] * SPECTATE_MAX_Y
     for line in lines:
-        if (len(line.norm) >= len(target) - 1 and similarity(target, line.norm) >= 0.8
-                and similarity(own, line.norm) < 0.85):
+        head = line.norm[:len(target) + 1]  # one junk character before it
+        if (line.y <= max_y and len(head) >= len(target) - 1
+                and similarity(target, head) >= 0.8):
             return line
     return None
 
@@ -363,7 +367,7 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
         dbg.append(f"menu words: {menu_hits}")
         return MDetection(MState.MENU, leave_click=leave_click, debug=dbg)
 
-    if _spectating(lines):
+    if _spectating(frame, lines):
         return MDetection(MState.SPECTATING, debug=dbg)
 
     # A lone centred CONTINUE (match end screens, notices).
