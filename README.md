@@ -433,8 +433,10 @@ game) gets the focus back. F9 pauses the input of both.
 
 What the mobile bot does (all from OCR text and shapes, no fixed positions):
 
-- **Error dialogs** (problem / disconnected / failed ...): taps RECONNECT, RETRY,
-  TRY AGAIN, CONTINUE, OK or CLOSE. The Android "isn't responding" dialog gets WAIT.
+- **Error dialogs** (problem / disconnected / failed / "We hit a roadblock" ...): taps
+  RECONNECT, RETRY, TRY AGAIN, CONTINUE, OK or CLOSE. When OCR misses the CONTINUE label
+  under "There was a problem" or "We hit a roadblock", the yellow button is found by
+  colour. The Android "isn't responding" dialog gets WAIT.
   Repeated errors ring on Telegram like on the PC.
 - **Ready**: mobile Fortnite readies up by itself, but sometimes it stops. When the
   READY button stays visible for `mobile_ready_delay_sec`, the bot taps it.

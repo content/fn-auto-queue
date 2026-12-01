@@ -52,12 +52,14 @@ LOADING_MAX_LINES = 5  # loading screens hold little text besides it
 # Error / problem dialogs, and the Android "app isn't responding" dialog.
 ERROR_WORDS = ("THERE WAS A PROBLEM", "PROBLEM", "ERROR", "DISCONNECTED", "CONNECTION LOST",
                "UNABLE TO", "FAILED", "TIMED OUT", "KICKED", "SERVERS", "TRY AGAIN LATER",
-               "SERVER REQUESTED THAT YOU LEAVE")
+               "SERVER REQUESTED THAT YOU LEAVE", "ROADBLOCK", "REMOVED FROM THE MATCH")
 # The yellow dialog button (CONTINUE) under the error text, found by colour
 # when OCR misses its label: only under these dialog lines (title often read
-# as "WERE WASAPROBLfM"), in this band below them, with this size (shares of
+# as "WERE WASAPROBLfM"; "We hit a roadblock - You were removed from the
+# match due to internet lag ..." read as "WE NITA ROADBLOCK"), in this band below them, with this size (shares of
 # the stream).
-ERROR_DIALOG_WORDS = ("THERE WAS A PROBLEM", "SERVER REQUESTED THAT YOU LEAVE")
+ERROR_DIALOG_WORDS = ("THERE WAS A PROBLEM", "SERVER REQUESTED THAT YOU LEAVE", "ROADBLOCK",
+                      "REMOVED FROM THE MATCH")
 ERROR_BUTTON_BAND = 0.3
 ERROR_BUTTON_MAX_DX = 0.25
 ERROR_BUTTON_MIN_W, ERROR_BUTTON_MAX_W = 0.04, 0.4
