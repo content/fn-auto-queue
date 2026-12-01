@@ -51,7 +51,18 @@ LOADING_MAX_X, LOADING_MIN_Y = 0.3, 0.5  # its area, as shares of the stream
 LOADING_MAX_LINES = 5  # loading screens hold little text besides it
 # Error / problem dialogs, and the Android "app isn't responding" dialog.
 ERROR_WORDS = ("THERE WAS A PROBLEM", "PROBLEM", "ERROR", "DISCONNECTED", "CONNECTION LOST",
-               "UNABLE TO", "FAILED", "TIMED OUT", "KICKED", "SERVERS", "TRY AGAIN LATER")
+               "UNABLE TO", "FAILED", "TIMED OUT", "KICKED", "SERVERS", "TRY AGAIN LATER",
+               "SERVER REQUESTED THAT YOU LEAVE")
+# The yellow dialog button (CONTINUE) under the error text, found by colour
+# when OCR misses its label: only under these dialog lines (title often read
+# as "WERE WASAPROBLfM"), in this band below them, with this size (shares of
+# the stream).
+ERROR_DIALOG_WORDS = ("THERE WAS A PROBLEM", "SERVER REQUESTED THAT YOU LEAVE")
+ERROR_BUTTON_BAND = 0.3
+ERROR_BUTTON_MAX_DX = 0.25
+ERROR_BUTTON_MIN_W, ERROR_BUTTON_MAX_W = 0.04, 0.4
+ERROR_BUTTON_MIN_H, ERROR_BUTTON_MAX_H = 0.02, 0.15
+ERROR_BUTTON_MAX_GAP = 0.04  # label rows inside the button
 ERROR_BUTTONS = ("RECONNECT", "RETRY", "TRY AGAIN", "CONTINUE", "OK", "CLOSE")
 ANR_WORDS = ("ISN'T RESPONDING", "NOT RESPONDING")
 SPECTATE_WORD = "SPECTATING"
@@ -160,6 +171,39 @@ def is_yellow(px) -> bool:
     return r >= YELLOW_MIN_RG and g >= YELLOW_MIN_RG and b <= YELLOW_MAX_B
 
 
+def _yellow_button_below(frame: Image.Image, anchor: OcrLine) -> tuple[int, int] | None:
+    """Centre of the first yellow button under `anchor` (the lowest dialog
+    text line), near the middle of the stream. Only the first block of
+    yellow rows counts: the blurred lobby behind can hold yellow further down."""
+    w, h = frame.size
+    y0 = min(h, round(anchor.y + anchor.h))
+    y1 = min(h, round(y0 + h * ERROR_BUTTON_BAND))
+    x0 = max(0, round(w / 2 - w * ERROR_BUTTON_MAX_DX))
+    x1 = min(w, round(w / 2 + w * ERROR_BUTTON_MAX_DX))
+    if y1 - y0 < 3 or x1 - x0 < 3:
+        return None
+    a = np.asarray(frame.crop((x0, y0, x1, y1)).convert("RGB"), dtype=np.int16)
+    mask = ((a[..., 0] >= YELLOW_MIN_RG) & (a[..., 1] >= YELLOW_MIN_RG)
+            & (a[..., 2] <= YELLOW_MAX_B))
+    rows = np.flatnonzero(mask.sum(axis=1) >= w * ERROR_BUTTON_MIN_W)
+    if not len(rows):
+        return None
+    # First run of yellow rows; the black label rows inside the button have
+    # too little yellow, so a gap up to the text height is allowed.
+    gap = max(2, round(h * ERROR_BUTTON_MAX_GAP))
+    end = 0
+    while end + 1 < len(rows) and rows[end + 1] - rows[end] <= gap:
+        end += 1
+    top, bottom = int(rows[0]), int(rows[end])
+    if not h * ERROR_BUTTON_MIN_H <= bottom - top + 1 <= h * ERROR_BUTTON_MAX_H:
+        return None
+    cols = np.flatnonzero(mask[top:bottom + 1].any(axis=0))
+    left, right = int(cols[0]), int(cols[-1])
+    if not w * ERROR_BUTTON_MIN_W <= right - left + 1 <= w * ERROR_BUTTON_MAX_W:
+        return None
+    return x0 + (left + right) // 2, y0 + (top + bottom) // 2
+
+
 def find_menu_icons(frame: Image.Image) -> list[tuple[int, int]]:
     """Centres of "hamburger" icons (three equal white bars stacked with equal
     gaps) in the top part of the stream, right side first.
@@ -248,6 +292,15 @@ def detect(frame: Image.Image, lines: list[OcrLine]) -> MDetection:
             if btn and btn is not err:
                 dbg.append(f"error: {err.text!r}, button {btn.text!r}")
                 return MDetection(MState.ERROR_DIALOG, _center(btn), b, debug=dbg)
+        # OCR often misses the black-on-yellow CONTINUE ("There was a problem
+        # - The server requested that you leave the match.").
+        # Only for the dialog's own words: short ones such as ERROR or FAILED
+        # also show in a match, with yellow HUD below them.
+        texts = [l for l in lines if _any([l], ERROR_DIALOG_WORDS, 0.75)]
+        yellow = _yellow_button_below(frame, max(texts, key=lambda l: l.y)) if texts else None
+        dbg.append(f"error: {err.text!r}, no button text, yellow button: {yellow}")
+        if yellow:
+            return MDetection(MState.ERROR_DIALOG, yellow, "CONTINUE (yellow button)", debug=dbg)
 
     # The survey covers the lobby, and its "Ready up" party toast holds a READY.
     survey = _any(lines, SURVEY_WORDS, 0.8)
